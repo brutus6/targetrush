@@ -164,6 +164,7 @@
     var html = ''; for (var i = 0; i < 6; i++) html += '<div class="tile back"></div>';
     $('#tiles').innerHTML = html;
     $('#steps').innerHTML = '';
+    $('#readyBtn').hidden = false;
   }
 
   function nextRound() {
@@ -177,6 +178,7 @@
     if (G.phase !== 'pick') return;
     $('#picker').hidden = true;
     var nums = deal(n, Math.random), target = randTarget(Math.random);
+    if (G.mode === 'mp') { window.TRMP.pick({ nums: nums, target: target }); return; }
     G.solP = solveAsync(nums, target).then(function (s) { G.solution = s; return s; });
     dealOut(nums, target);
   }
@@ -348,6 +350,11 @@
     render(hitId);
     var dist = G.best.dist, pts = points(dist);
     var rec = { target: G.target, best: G.best.tile.value, dist: dist, points: pts, time: G.elapsed, mine: chainOf(G.best.tile) };
+    if (G.mode === 'mp') {
+      if (dist === 0) { sfx.win(); confetti(); } else if (pts) sfx.near(); else sfx.miss();
+      window.TRMP.roundDone('numbers', rec, G.solP, dist === 0 ? 900 : 500);
+      return;
+    }
     G.history.push(rec); G.score += pts;
     stats.rounds++; stats.points += pts; stats.scored = (stats.scored || 0) + 1;
     if (dist === 0) stats.exact++; else if (dist <= 5) stats.within5++; else if (dist <= 10) stats.within10++; else stats.miss++;
@@ -513,11 +520,13 @@
       '<div><b>' + fmt(stats.bestGame) + '</b><span>Best game</span></div>' +
       '<div><b>' + streak + '🔥</b><span>Daily streak</span></div>' : '';
     document.body.classList.toggle('muted', !settings.sound);
-    var tab = settings.tab === 'letters' ? 'letters' : 'numbers';
+    var tab = settings.tab === 'letters' || settings.tab === 'friends' ? settings.tab : 'numbers';
     document.querySelectorAll('#gameSwitch button').forEach(function (b) { b.setAttribute('aria-checked', String(b.dataset.g === tab)); });
     $('#gameSwitch').dataset.on = tab;
-    $('#numbersCards').hidden = tab !== 'numbers'; $('#lettersCards').hidden = tab !== 'letters';
-    $('#tagline').innerHTML = tab === 'letters' ? 'Nine letters. One long word. <b>Thirty seconds.</b>' : 'Six numbers. One target. <b>Thirty seconds.</b>';
+    $('#numbersCards').hidden = tab !== 'numbers'; $('#lettersCards').hidden = tab !== 'letters'; $('#friendsCards').hidden = tab !== 'friends';
+    $('#tagline').innerHTML = tab === 'letters' ? 'Nine letters. One long word. <b>Thirty seconds.</b>' : tab === 'friends' ? 'Play live with friends. <b>Closest wins.</b>' : 'Six numbers. One target. <b>Thirty seconds.</b>';
+    if (tab === 'friends') $('#homeStats').innerHTML = '';
+    $('#timerSeg').closest('.setting-row').hidden = tab === 'friends';
     if (tab === 'letters') $('#homeStats').innerHTML = window.TRLetters ? TRLetters.homeStats() : '';
     if (window.TRLetters) TRLetters.renderHome();
   }
@@ -577,10 +586,12 @@
   $('#dailyCard').addEventListener('click', startDaily);
   $('#quickCard').addEventListener('click', startQuick);
   $('#brandBtn').addEventListener('click', function () {
+    if (window.TRMP && TRMP.active()) { TRMP.confirmLeave(); return; }
     if ((G.phase === 'play' || (window.TRLetters && TRLetters.playing())) && !confirm('Leave this round?')) return;
     closeSheet(); goHome();
   });
   $('#quitBtn').addEventListener('click', function () {
+    if (G.mode === 'mp') { window.TRMP.confirmLeave(); return; }
     if (G.phase === 'play' && !confirm('Leave this game?')) return;
     goHome();
   });
@@ -611,7 +622,9 @@
   $('#sheetBody').addEventListener('click', function (e) {
     var b = e.target.closest('[data-act]'); if (!b) return;
     var a = b.dataset.act;
-    if (a.indexOf('L-') === 0) window.TRLetters.action(a.slice(2)); else sheetAction(a);
+    if (a.indexOf('L-') === 0) window.TRLetters.action(a.slice(2));
+    else if (a.indexOf('M-') === 0) window.TRMP.action(a.slice(2));
+    else sheetAction(a);
   });
 
   document.addEventListener('keydown', function (e) {
@@ -637,9 +650,60 @@
   });
 
   // shared helpers for the letters game (letters.js)
-  window.TR = { $: $, sfx: sfx, tone: tone, buzz: buzz, toast: toast, show: show, fmt: fmt, fmtTime: fmtTime, store: store,
+  var numbersMP = {
+    prepare: function (round, total, timer, isPicker, pickerName, myTotal) {
+      cancelAnimationFrame(G.raf);
+      G.mode = 'mp'; G.round = round; G.timer = timer; G.score = myTotal || 0;
+      closeSheet(); show('game'); prepBoard();
+      $('#roundChip').textContent = 'Round ' + round + ' / ' + total;
+      $('#picker').hidden = !isPicker; $('#ready').hidden = isPicker;
+      if (!isPicker) {
+        $('#readyTitle').textContent = pickerName + ' is choosing…';
+        $('#readySub').textContent = 'Get ready. The clock starts as soon as the numbers land.';
+        $('#readyBtn').hidden = true;
+      }
+    },
+    deal: function (nums, target) {
+      if (G.mode !== 'mp' || G.phase !== 'pick') return;
+      $('#picker').hidden = true; $('#ready').hidden = true;
+      G.solP = solveAsync(nums, target).then(function (s) { G.solution = s; return s; });
+      dealOut(nums, target);
+    },
+    phase: function () { return G.phase; },
+    reset: function () { cancelAnimationFrame(G.raf); G.phase = 'idle'; G.mode = null; }
+  };
+
+  window.TR = { numbersMP: numbersMP, $: $, sfx: sfx, tone: tone, buzz: buzz, toast: toast, show: show, fmt: fmt, fmtTime: fmtTime, store: store,
     settings: settings, confetti: confetti, openSheet: openSheet, closeSheet: closeSheet, goHome: goHome, renderHome: renderHome,
     mulberry32: mulberry32, shuffle: shuffle, todayIndex: todayIndex, scoreMeter: scoreMeter, MAXPTS: MAXPTS, esc: esc };
+
+  // ---------- install as an app (PWA) ----------
+  var installEvt = null;
+  function standalone() { return (window.matchMedia && matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true; }
+  function updateInstall() { $('#installBtn').hidden = standalone(); }
+  window.addEventListener('beforeinstallprompt', function (e) { e.preventDefault(); installEvt = e; updateInstall(); });
+  window.addEventListener('appinstalled', function () { installEvt = null; updateInstall(); toast('Installed! Look for Target Rush on your home screen'); });
+  $('#installBtn').addEventListener('click', function () {
+    if (installEvt) {
+      installEvt.prompt();
+      installEvt.userChoice.then(function () { installEvt = null; updateInstall(); });
+      return;
+    }
+    var ua = navigator.userAgent, ios = /iphone|ipad|ipod/i.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    var android = /android/i.test(ua), safari = /^((?!chrome|android|crios|fxios).)*safari/i.test(ua), firefox = /firefox|fxios/i.test(ua);
+    var steps = ios
+      ? ['Tap the <b>Share</b> button <span class="kbd-ico">⬆︎</span> in Safari\'s toolbar.', 'Scroll down and tap <b>Add to Home Screen</b>.', 'Tap <b>Add</b>. Target Rush appears on your home screen like any other app.']
+      : android
+        ? ['Open the browser menu <b>⋮</b> (top right).', 'Tap <b>Install app</b> or <b>Add to Home screen</b>.', 'Confirm, and Target Rush appears with your other apps.']
+        : safari
+          ? ['In Safari\'s menu bar choose <b>File</b>.', 'Click <b>Add to Dock…</b>', 'Click <b>Add</b>. Target Rush opens in its own window.']
+          : firefox
+            ? ['Firefox on computers can\'t install web apps.', 'Open this page in <b>Chrome</b> or <b>Edge</b> and press Install again.']
+            : ['Look for the <b>install icon</b> at the right-hand end of the address bar.', 'Or open the browser menu <b>⋮</b> and choose <b>Install Target Rush</b>.', 'It opens in its own window and gets a desktop/start-menu icon.'];
+    $('#installSteps').innerHTML = '<ol class="how">' + steps.map(function (t, i) { return '<li><span class="how-n">' + (i + 1) + '</span><div>' + t + '</div></li>'; }).join('') + '</ol>';
+    $('#installOverlay').hidden = false;
+  });
+  updateInstall();
 
   // first visit: show the rules
   renderHome();

@@ -1,5 +1,5 @@
 // Network-first and always revalidated, so new versions show straight away; cached copy when offline.
-const CACHE = 'target-rush-v2';
+const CACHE = 'target-rush-v3';
 self.addEventListener('install', e => self.skipWaiting());
 self.addEventListener('activate', e => e.waitUntil(
   caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim())));

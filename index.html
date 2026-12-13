@@ -6,8 +6,12 @@
   <title>Target Rush · numbers &amp; letters games</title>
   <meta name="description" content="A fast, free numbers game. Combine six numbers with + − × ÷ to hit a three-digit target before the clock runs out. New daily puzzle every day.">
   <meta name="theme-color" content="#0b0a1f">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Target Rush">
   <meta property="og:title" content="Target Rush">
-  <meta property="og:description" content="Six numbers. One target. Thirty seconds. Can you hit it?">
+  <meta property="og:description" content="Numbers, letters and conundrums against the clock. Play solo or live with friends.">
   <meta property="og:type" content="website">
   <meta property="og:image" content="https://brutus6.github.io/Countdown/og.png">
   <meta name="twitter:card" content="summary_large_image">
@@ -17,7 +21,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Sora:wght@400;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css?v=432e6e47">
+  <link rel="stylesheet" href="styles.css?v=56388dd7">
 </head>
 <body>
   <!-- logo sprite -->
@@ -36,9 +40,11 @@
         <circle cx="256" cy="256" r="38" fill="url(#lg-mint)"/>
         <g fill="#fff">
           <rect x="76" y="99" width="64" height="18" rx="9"/><rect x="99" y="76" width="18" height="64" rx="9"/>
-          <g transform="rotate(45 404 108)"><rect x="372" y="99" width="64" height="18" rx="9"/><rect x="395" y="76" width="18" height="64" rx="9"/></g>
-          <rect x="76" y="395" width="64" height="18" rx="9"/>
           <rect x="372" y="395" width="64" height="18" rx="9"/><circle cx="404" cy="372" r="11"/><circle cx="404" cy="436" r="11"/>
+        </g>
+        <g fill="none" stroke="#fff" stroke-width="18" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M376 140 L404 76 L432 140 M388 116 H420"/>
+          <path d="M80 380 H134 L80 432 H134"/>
         </g>
       </symbol>
     </defs>
@@ -70,6 +76,7 @@
     <section class="screen active" id="home">
       <div class="hero">
         <svg class="hero-mark"><use href="#logo"/></svg>
+        <p class="kicker">NUMBERS · LETTERS · FRIENDS</p>
         <h1 class="hero-title"><span>TARGET</span><span class="rush">RUSH</span></h1>
         <p class="tagline" id="tagline">Six numbers. One target. <b>Thirty seconds.</b></p>
       </div>
@@ -78,6 +85,28 @@
         <span class="gs-pill" aria-hidden="true"></span>
         <button data-g="numbers" role="radio"><span class="gs-ico">123</span>Numbers</button>
         <button data-g="letters" role="radio"><span class="gs-ico">ABC</span>Letters</button>
+        <button data-g="friends" role="radio"><span class="gs-ico">VS</span>Friends</button>
+      </div>
+
+      <div id="friendsCards" hidden>
+        <label class="name-field"><span>Your name</span><input id="mpName" maxlength="14" placeholder="e.g. Tom" autocomplete="nickname"></label>
+        <button class="mode-card daily" id="hostCard">
+          <span class="mode-icon con-ico">+</span>
+          <span class="mode-text">
+            <span class="mode-title">Host a game</span>
+            <span class="mode-sub">Get a 5-character code, invite friends, choose the rules</span>
+          </span>
+          <span class="mode-go">Host</span>
+        </button>
+        <button class="mode-card" id="joinCard">
+          <span class="mode-icon bolt con-ico">#</span>
+          <span class="mode-text">
+            <span class="mode-title">Join a game</span>
+            <span class="mode-sub">Got a code from a friend? Jump in</span>
+          </span>
+          <span class="mode-go">Join</span>
+        </button>
+        <p class="fine">Closest answer wins each round. Live games run through a free public relay, so first names are best.</p>
       </div>
 
       <div id="numbersCards">
@@ -155,6 +184,12 @@
       </div>
 
       <div class="home-stats" id="homeStats"></div>
+
+      <button class="install-card" id="installBtn" hidden>
+        <span class="install-ico"><svg viewBox="0 0 24 24"><path d="M12 3v12m0 0-5-5m5 5 5-5M5 19h14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+        <span class="mode-text"><span class="mode-title">Install the app</span><span class="mode-sub">Full screen, home-screen icon, works offline</span></span>
+        <span class="mode-go">Install</span>
+      </button>
     </section>
 
     <!-- GAME -->
@@ -166,6 +201,8 @@
         <span class="chip" id="roundChip">Round 1 / 5</span>
         <span class="chip score" id="scoreChip"><b id="scoreVal">0</b> pts</span>
       </div>
+
+      <div class="mp-strip" id="mpStripGame" hidden></div>
 
       <div class="target-wrap stage-ok" id="targetWrap">
         <svg class="ring" viewBox="0 0 220 220" aria-hidden="true">
@@ -223,6 +260,8 @@
         <span class="chip score" id="lScoreChip"><b id="lScore">0</b> pts</span>
       </div>
 
+      <div class="mp-strip" id="mpStripLetters" hidden></div>
+
       <div class="target-wrap small stage-ok" id="lWrap">
         <svg class="ring" viewBox="0 0 220 220" aria-hidden="true">
           <circle class="ring-track" cx="110" cy="110" r="100"/>
@@ -261,7 +300,51 @@
         <button class="btn primary" id="lLock">Lock in</button>
       </div>
     </section>
+
+    <!-- GAME ROOM (multiplayer lobby) -->
+    <section class="screen" id="mp">
+      <div class="hud">
+        <button class="chip ghost" id="mpBack" aria-label="Leave room">
+          <svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+        <span class="chip">Game room</span>
+        <span class="chip score" id="mpRole">Host</span>
+      </div>
+      <div class="room-code">
+        <span class="rc-label">ROOM CODE</span>
+        <div class="rc-code" id="mpCode">·····</div>
+        <div class="rc-actions">
+          <button class="btn" id="mpCopy">Copy link</button>
+          <button class="btn primary" id="mpShare">Invite friends</button>
+        </div>
+      </div>
+      <div class="lobby-settings" id="mpSettings">
+        <div class="setting-row"><span class="setting-label">Game</span>
+          <div class="segmented" data-key="game"><button data-v="numbers">Numbers</button><button data-v="letters">Letters</button><button data-v="mix">Mix</button></div></div>
+        <div class="setting-row"><span class="setting-label">Rounds</span>
+          <div class="segmented" data-key="rounds"><button data-v="3">3</button><button data-v="5">5</button><button data-v="7">7</button><button data-v="10">10</button></div></div>
+        <div class="setting-row"><span class="setting-label">Clock</span>
+          <div class="segmented" data-key="timer"><button data-v="30">30s</button><button data-v="60">60s</button><button data-v="0">Relaxed</button></div></div>
+      </div>
+      <h3 class="cards-sub">Players <span id="mpCount"></span></h3>
+      <div class="mp-players" id="mpPlayers"></div>
+      <button class="btn primary big wide" id="mpStart">Start game</button>
+      <p class="mp-wait" id="mpWait"></p>
+    </section>
   </main>
+
+  <div class="mp-banner" id="mpBanner" hidden></div>
+
+  <div class="overlay center" id="joinOverlay" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="joinTitle">
+      <button class="modal-x" data-close aria-label="Close">×</button>
+      <h2 id="joinTitle">Join a game</h2>
+      <label class="name-field"><span>Your name</span><input id="joinName" maxlength="14" placeholder="e.g. Sam" autocomplete="nickname"></label>
+      <label class="name-field"><span>Room code</span><input id="joinCode" class="code-input" maxlength="5" autocapitalize="characters" autocomplete="off" spellcheck="false" placeholder="ABCDE"></label>
+      <p class="join-err" id="joinErr"></p>
+      <button class="btn primary wide" id="joinGo">Join game</button>
+    </div>
+  </div>
 
   <!-- RESULT SHEET -->
   <div class="overlay" id="sheetOverlay" hidden>
@@ -309,11 +392,21 @@
     </div>
   </div>
 
+  <div class="overlay center" id="installOverlay" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="installTitle">
+      <button class="modal-x" data-close aria-label="Close">×</button>
+      <h2 id="installTitle">Install Target Rush</h2>
+      <div id="installSteps"></div>
+      <button class="btn primary wide" data-close>Got it</button>
+    </div>
+  </div>
+
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
   <canvas id="confetti" aria-hidden="true"></canvas>
 
-  <script src="solver.js?v=432e6e47"></script>
-  <script src="app.js?v=432e6e47"></script>
-  <script src="letters.js?v=432e6e47"></script>
+  <script src="solver.js?v=56388dd7"></script>
+  <script src="app.js?v=56388dd7"></script>
+  <script src="letters.js?v=56388dd7"></script>
+  <script src="mp.js?v=56388dd7"></script>
 </body>
 </html>

@@ -84,7 +84,7 @@
   }
 
   // ---------- state ----------
-  var L = { mode: null, round: 0, score: 0, history: [], rack: [], word: [], best: '', phase: 'idle', timer: 30,
+  var L = { pend: [], mode: null, round: 0, score: 0, history: [], rack: [], word: [], best: '', phase: 'idle', timer: 30,
     start: 0, deadline: 0, raf: 0, lastSec: -1, day: 0, vPool: [], cPool: [], sol: null, nextId: 1,
     con: false, answer: '', hints: 0, solved: false, used: {} };
   var CIRC = 2 * Math.PI * 100;
@@ -131,7 +131,8 @@
 
   function prep() {
     cancelAnimationFrame(L.raf);
-    L.phase = 'pick'; L.rack = []; L.word = []; L.best = ''; L.sol = null; L.hints = 0; L.solved = false;
+    L.phase = 'pick'; L.rack = []; L.word = []; L.best = ''; L.sol = null; L.hints = 0; L.solved = false; L.pend = [];
+    $('#lReadyBtn').hidden = false;
     L.con = L.mode === 'cquick' || L.mode === 'cdaily';
     $('#letters').classList.toggle('con', L.con); $('#lHint').hidden = !L.con; $('#lHint').disabled = false;
     $('#lLock').textContent = L.con ? 'Give up' : 'Lock in';
@@ -147,9 +148,9 @@
     render(); updatePicker();
   }
 
-  function counts() { var v = 0; L.rack.forEach(function (t) { if (t.vowel) v++; }); return { v: v, c: L.rack.length - v }; }
+  function counts() { var all = L.rack.map(function (t) { return t.ch; }).concat(L.pend), v = 0; all.forEach(function (c) { if (isVowel(c)) v++; }); return { v: v, c: all.length - v }; }
   function canPick(kind) {
-    var k = counts(), left = SLOTS - L.rack.length - 1;
+    var k = counts(), left = SLOTS - L.rack.length - L.pend.length - 1;
     if (left < 0) return false;
     return kind === 'v' ? (k.v < 5 && left >= Math.max(0, 4 - k.c)) : (k.c < 6 && left >= Math.max(0, 3 - k.v));
   }
@@ -161,11 +162,24 @@
   }
 
   function pick(kind) {
-    if (L.phase !== 'pick' || L.mode === 'daily' || !canPick(kind)) return;
+    if (L.phase !== 'pick' || L.mode === 'daily' || $('#lPicker').hidden || !canPick(kind)) return;
+    if (L.mode === 'mp') {
+      var mc = (kind === 'v' ? L.vPool : L.cPool).pop(); L.pend.push(mc); updatePicker(); sfx.tap();
+      window.TRMP.pick({ letters: [mc] }); return;
+    }
     addLetter((kind === 'v' ? L.vPool : L.cPool).pop());
   }
   function autoPick() {
-    if (L.phase !== 'pick' || L.mode === 'daily' || L.auto) return;
+    if (L.phase !== 'pick' || L.mode === 'daily' || L.auto || $('#lPicker').hidden) return;
+    if (L.mode === 'mp') {
+      var batch = [];
+      while (L.rack.length + L.pend.length < SLOTS) {
+        var k0 = counts(), wv = k0.v < 3 ? true : k0.c < 4 ? false : Math.random() < .38;
+        var kd = wv ? (canPick('v') ? 'v' : 'c') : (canPick('c') ? 'c' : 'v');
+        var ch0 = (kd === 'v' ? L.vPool : L.cPool).pop(); L.pend.push(ch0); batch.push(ch0);
+      }
+      updatePicker(); if (batch.length) window.TRMP.pick({ letters: batch }); return;
+    }
     L.auto = true;
     (function step() {
       if (L.phase !== 'pick' || L.rack.length >= SLOTS) { L.auto = false; return; }
@@ -291,6 +305,13 @@
     $('#letters').classList.add('locked');
     render();
     if (L.con) { endCon(elapsed); return; }
+    if (L.mode === 'mp') {
+      var ms = L.sol || [], mMax = ms.length ? ms[0].length : 0, mPts = points(L.best.length, mMax);
+      var mrec = { letters: L.rack.map(function (t) { return t.ch; }).join(''), word: L.best, len: L.best.length, maxLen: mMax, points: mPts, time: elapsed };
+      if (L.best && L.best.length === mMax) { sfx.win(); TR.confetti(); } else if (mPts >= 1500) sfx.near(); else sfx.miss();
+      window.TRMP.roundDone('letters', mrec, Promise.resolve(ms), 600);
+      return;
+    }
     var letters = L.rack.map(function (t) { return t.ch; });
     var sol = L.sol || [], maxLen = sol.length ? sol[0].length : 0;
     var pts = points(L.best.length, maxLen);
@@ -593,11 +614,38 @@
   $('#cDailyCard').addEventListener('click', startConDaily);
   $('#cQuickCard').addEventListener('click', startConQuick);
   $('#lQuit').addEventListener('click', function () {
+    if (L.mode === 'mp') { window.TRMP.confirmLeave(); return; }
     if (L.phase === 'play' && !confirm('Leave this game?')) return;
     TR.goHome();
   });
 
+  var lettersMP = {
+    prepare: function (round, total, timer, isPicker, pickerName, myTotal) {
+      cancelAnimationFrame(L.raf);
+      L.mode = 'mp'; L.round = round; L.timer = timer; L.score = myTotal || 0;
+      TR.closeSheet(); TR.show('letters'); prep();
+      $('#lRound').textContent = 'Round ' + round + ' / ' + total;
+      $('#lPicker').hidden = !isPicker; $('#lReady').hidden = isPicker;
+      if (!isPicker) {
+        $('#lReadyTitle').textContent = pickerName + ' is choosing…';
+        $('#lReadySub').textContent = 'Watch the letters arrive. The clock starts when all nine are in.';
+        $('#lReadyBtn').hidden = true;
+      }
+      loadDict().catch(function () { TR.toast("Couldn't load the dictionary"); });
+    },
+    letter: function (ch) {
+      if (L.mode !== 'mp' || L.phase !== 'pick' || L.rack.length >= SLOTS) return;
+      var i = L.pend.indexOf(ch); if (i >= 0) L.pend.splice(i, 1);
+      if (L.rack.length === SLOTS - 1) $('#lReady').hidden = true;
+      addLetter(ch);
+    },
+    phase: function () { return L.phase; },
+    reset: function () { stop(); },
+    solve: function (letters) { return loadDict().then(function () { return solveLetters(letters); }); }
+  };
+
   window.TRLetters = {
+    mp: lettersMP,
     action: action, key: key, stop: stop, renderHome: renderHome, homeStats: homeStats, statsHtml: statsHtml,
     active: function () { return $('#letters').classList.contains('active') && $('#sheetOverlay').hidden; },
     playing: function () { return L.phase === 'play'; },

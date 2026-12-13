@@ -30,9 +30,10 @@
     });
     return libP;
   }
-  function connectTo(url, will) {
+  function connectTo(url, will, extra) {
     return new Promise(function (res, rej) {
-      var c = window.mqtt.connect(url, { clientId: 'tr_' + myId + '_' + Math.random().toString(36).slice(2, 6), clean: true, keepalive: 30, reconnectPeriod: 2500, connectTimeout: 7000, will: will });
+      var opts = Object.assign({ clientId: 'tr_' + myId + '_' + Math.random().toString(36).slice(2, 6), clean: true, keepalive: 20, reconnectPeriod: 2000, connectTimeout: 7000, will: will }, extra || {});
+      var c = window.mqtt.connect(url, opts);
       var done = false;
       var to = setTimeout(function () { if (!done) { done = true; c.end(true); rej(new Error('timeout')); } }, 8000);
       c.once('connect', function () { if (done) return; done = true; clearTimeout(to); res(c); });
@@ -51,34 +52,52 @@
   function saveName(n) { TR.settings.name = n; TR.store.set('settings', TR.settings); }
 
   // ---------- hosting ----------
+  // The room code's first character says which relay the room lives on, so joiners always use the same one.
+  function brokerFor(code) { return ALPHA.indexOf(code.charAt(0)) < 16 ? 0 : 1; }
+  function makeCode(bi) {
+    var c = ALPHA.charAt(bi * 16 + Math.floor(Math.random() * 16));
+    for (var i = 0; i < 4; i++) c += ALPHA.charAt(Math.floor(Math.random() * ALPHA.length));
+    return c;
+  }
   async function host() {
+    if (M.client || M.hosting) return;
     var name = getName();
     if (!name) { TR.toast('Type your name first'); $('#mpName').focus(); return; }
     saveName(name);
+    M.hosting = true;
     TR.toast('Opening a game room…');
-    try { await loadLib(); } catch (e) { TR.toast("Couldn't load multiplayer. Check your connection."); return; }
-    var code = ''; for (var i = 0; i < 5; i++) code += ALPHA.charAt(Math.floor(Math.random() * ALPHA.length));
-    M = fresh(); M.code = code; M.isHost = true;
-    var client = null;
-    for (var b = 0; b < BROKERS.length && !client; b++) {
-      try { client = await connectTo(BROKERS[b], { topic: T('hostgone'), payload: '1', qos: 1, retain: false }); } catch (e) { }
+    try {
+      await loadLib();
+      var client = null, code = null;
+      for (var bi = 0; bi < BROKERS.length && !client; bi++) {
+        code = makeCode(bi); M.code = code;
+        try {
+          // a persistent session: if this page is paused (phone locked, app switched),
+          // the relay keeps joins and results for us and delivers them when we're back
+          client = await connectTo(BROKERS[bi], { topic: T('hostgone'), payload: '1', qos: 1, retain: false },
+            { clientId: 'trh_' + code + '_' + myId, clean: false });
+        } catch (e) { client = null; }
+      }
+      if (!client) { M = fresh(); TR.toast("Couldn't reach the game server. Check your connection and try again."); return; }
+      M = fresh(); M.code = code; M.isHost = true; M.client = client;
+      M.state = {
+        v: 1, code: code, host: myId, seq: 0, phase: 'lobby', round: 0, rd: null, results: {},
+        settings: { game: TR.settings.mpGame || 'numbers', rounds: TR.settings.mpRounds || 5, timer: TR.settings.timer },
+        players: [{ id: myId, name: name, online: true }]
+      };
+      client.on('message', function (topic, payload) {
+        if (topic !== T('to-host')) return;
+        try { hostHandle(JSON.parse(payload.toString())); } catch (e) { }
+      });
+      client.subscribe(T('to-host'), { qos: 1 });
+      client.on('connect', function () { client.subscribe(T('to-host'), { qos: 1 }); publishState(); });   // after a reconnect
+      history.replaceState(null, '', location.pathname);
+      publishState();
+      M.beat = setInterval(function () { if (M.isHost && M.client && M.client.connected) { M.state.seq++; publish(T('state'), M.state, false); } }, 10000);
+      wake(true);
+    } catch (e) {
+      M = fresh(); TR.toast('Something went wrong opening the room: ' + (e && e.message || e));
     }
-    if (!client) { TR.toast("Couldn't reach the game server. Try again in a moment."); M = fresh(); return; }
-    M.client = client;
-    M.state = {
-      v: 1, code: code, host: myId, seq: 0, phase: 'lobby', round: 0, rd: null, results: {},
-      settings: { game: TR.settings.mpGame || 'numbers', rounds: TR.settings.mpRounds || 5, timer: TR.settings.timer },
-      players: [{ id: myId, name: name, online: true }]
-    };
-    client.subscribe(T('to-host'), { qos: 1 });
-    client.on('message', function (topic, payload) {
-      if (topic !== T('to-host')) return;
-      try { hostHandle(JSON.parse(payload.toString())); } catch (e) { }
-    });
-    client.on('connect', function () { publishState(); });   // after a reconnect
-    history.replaceState(null, '', location.pathname);
-    publishState();
-    M.beat = setInterval(function () { if (M.isHost && M.client) { M.state.seq++; publish(T('state'), M.state, false); } }, 15000);
   }
 
   function publishState() {
@@ -174,55 +193,67 @@
     var name = $('#joinName').value.trim().slice(0, 14);
     var code = $('#joinCode').value.toUpperCase().replace(/[^A-Z0-9]/g, '');
     if (!name) { $('#joinErr').textContent = 'Type your name'; return; }
-    if (code.length !== 5) { $('#joinErr').textContent = 'Codes are 5 characters'; return; }
+    if (code.length !== 5 || code.split('').some(function (c) { return ALPHA.indexOf(c) < 0; })) { $('#joinErr').textContent = 'That code doesn\'t look right. Codes are 5 letters/numbers (no 0, O, 1 or I).'; return; }
     saveName(name); $('#mpName').value = name;
-    M.joining = true; $('#joinGo').disabled = true; $('#joinErr').textContent = 'Looking for game ' + code + '…';
-    try { await loadLib(); } catch (e) { fail("Couldn't load multiplayer. Check your connection."); return; }
     if (M.client) leave(true);
     M = fresh(); M.code = code; M.joining = true;
-    var found = null, client = null;
-    for (var b = 0; b < BROKERS.length && !found; b++) {
-      try {
-        client = await connectTo(BROKERS[b], { topic: T('to-host'), payload: JSON.stringify({ t: 'gone', id: myId }), qos: 1, retain: false });
-      } catch (e) { continue; }
-      found = await new Promise(function (res) {
-        var tries = 0, iv;
-        var to = setTimeout(function () { clearInterval(iv); res(null); }, 5000);
+    var token = M.token = Math.random();
+    var alive = function () { return M.token === token && !$('#joinOverlay').hidden; };
+    $('#joinGo').disabled = true; status('Connecting…');
+    try {
+      await loadLib();
+      var client;
+      try { client = await connectTo(BROKERS[brokerFor(code)], { topic: T('to-host'), payload: JSON.stringify({ t: 'gone', id: myId }), qos: 1, retain: false }); }
+      catch (e) { fail("Couldn't reach the game server. Check your internet connection (some Wi-Fi networks block games like this; try mobile data)."); return; }
+      if (!alive()) { client.end(true); return; }
+      M.client = client;
+      var found = await new Promise(function (res) {
+        var t0 = Date.now(), iv;
         client.on('message', function (topic, payload) {
           if (topic !== T('state')) return;
-          clearTimeout(to); clearInterval(iv);
-          try { var txt = payload.toString(); res(txt ? JSON.parse(txt) : { phase: 'closed' }); } catch (e) { res(null); }
+          try { var st = JSON.parse(payload.toString()); clearInterval(iv); res(st); } catch (e) { }
         });
         client.subscribe(T('state'), { qos: 1 }, function () {
-          var hello = function () { if (tries++ < 3) client.publish(T('to-host'), JSON.stringify({ t: 'hello', id: myId }), { qos: 1 }); };
-          hello(); iv = setInterval(hello, 1500);
+          var hello = function () {
+            if (!alive()) { clearInterval(iv); res(null); return; }
+            var waited = (Date.now() - t0) / 1000;
+            if (waited > 60) { clearInterval(iv); res(null); return; }
+            client.publish(T('to-host'), JSON.stringify({ t: 'hello', id: myId }), { qos: 1 });
+            status(waited < 5 ? 'Looking for game ' + code + '…' : 'Still looking for game ' + code + '… Ask the host to open the game on their screen.');
+          };
+          hello(); iv = setInterval(hello, 2000);
         });
       });
-      if (!found) { client.end(true); client = null; }
+      if (!alive()) { if (M.token === token) leave(true); return; }
+      if (!found) { leave(true); fail('No game found with code ' + code + '. Check the code, and make sure the host has the game open on their screen.'); return; }
+      if (found.phase === 'closed') { leave(true); fail('That game has ended.'); return; }
+      var mine = found.players.some(function (p) { return p.id === myId; });
+      if (found.phase !== 'lobby' && !mine) { leave(true); fail('That game has already started. Ask the host to start a new one.'); return; }
+      if (!mine && found.players.length >= MAXP) { leave(true); fail('That game is full.'); return; }
+      client.removeAllListeners('message');
+      client.on('message', function (topic, payload) {
+        if (topic === T('state')) {
+          try { apply(JSON.parse(payload.toString())); } catch (e) { }
+        } else if (topic === T('hostgone')) banner('The host lost connection. Waiting for them to come back…');
+      });
+      client.subscribe(T('hostgone'), { qos: 1 });
+      client.on('connect', function () { client.subscribe(T('state'), { qos: 1 }); client.subscribe(T('hostgone'), { qos: 1 }); toHost({ t: 'join', name: TR.settings.name }); });  // reconnects
+      status('Found it! Joining…');
+      apply(found);
+      // keep asking until the host has added us (it may be paused for a moment)
+      var tries = 0;
+      (function ask() {
+        if (M.token !== token || !M.joining) return;
+        if (++tries > 15) { leave(true); fail("Couldn't join. The host may have left, or the game just started."); return; }
+        toHost({ t: 'join', name: name });
+        M.pendingJoin = setTimeout(ask, 3000);
+      })();
+    } catch (e) {
+      fail('Something went wrong: ' + (e && e.message || e));
     }
-    if (!found) { fail('No game found with code ' + code + '. Check it and try again.'); return; }
-    if (found.phase === 'closed') { client.end(true); fail('That game has ended.'); return; }
-    var mine = found.players.some(function (p) { return p.id === myId; });
-    if (found.phase !== 'lobby' && !mine) { client.end(true); fail('That game has already started.'); return; }
-    if (!mine && found.players.length >= MAXP) { client.end(true); fail('That game is full.'); return; }
-    M.client = client;
-    client.removeAllListeners('message');
-    client.on('message', function (topic, payload) {
-      if (topic === T('state')) {
-        var txt = payload.toString();
-        apply(txt ? JSON.parse(txt) : { phase: 'closed' });
-      } else if (topic === T('hostgone')) banner('The host lost connection. Waiting for them to come back…');
-    });
-    client.subscribe(T('hostgone'), { qos: 1 });
-    client.on('connect', function () { toHost({ t: 'join', name: TR.settings.name }); });  // reconnects
-    toHost({ t: 'join', name: name });
-    M.pendingJoin = setTimeout(function () {
-      if (M.state && M.state.players.some(function (p) { return p.id === myId; })) return;
-      leave(true); fail("Couldn't join. The game may have just started or be full.");
-    }, 7000);
-    apply(found);
   }
-  function fail(msg) { M.joining = false; $('#joinGo').disabled = false; $('#joinErr').textContent = msg; }
+  function status(msg) { $('#joinErr').textContent = msg; }
+  function fail(msg) { M.joining = false; M.token = null; $('#joinGo').disabled = false; $('#joinErr').textContent = msg; }
 
   // ---------- applying state (everyone, including the host) ----------
   function apply(s) {
@@ -235,7 +266,7 @@
     banner(null);
     var me = s.players.find(function (p) { return p.id === myId; });
     if (!me) return;
-    if (M.joining) { M.joining = false; clearTimeout(M.pendingJoin); $('#joinGo').disabled = false; $('#joinOverlay').hidden = true; history.replaceState(null, '', '?join=' + s.code); }
+    if (M.joining) { M.joining = false; clearTimeout(M.pendingJoin); wake(true); $('#joinGo').disabled = false; $('#joinOverlay').hidden = true; history.replaceState(null, '', '?join=' + s.code); }
 
     if (s.phase === 'lobby') {
       if (M.view !== 'lobby') { TR.closeSheet(); resetGames(); M.applied = { round: 0 }; TR.show('mp'); M.view = 'lobby'; }
@@ -292,7 +323,7 @@
     }).join('') + (s.players.length < 2 ? '<div class="mp-player ghost">Waiting for friends to join…</div>' : '');
     $('#mpStart').hidden = !M.isHost;
     $('#mpStart').disabled = onlineCount() < 2;
-    $('#mpWait').textContent = M.isHost ? (onlineCount() < 2 ? 'Share the code. You can start once someone joins.' : 'Everyone in? Hit start!') : 'Waiting for ' + nameOf(s.host) + ' to start the game…';
+    $('#mpWait').textContent = M.isHost ? (onlineCount() < 2 ? 'Share the code, then come straight back here. You\'re the referee, so keep this page open.' : 'Everyone in? Hit start!') : 'Waiting for ' + nameOf(s.host) + ' to start the game…';
   }
   function onlineCount() { return M.state.players.filter(function (p) { return p.online; }).length; }
   function hue(id) { var h = 0; for (var i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) % 360; return h; }
@@ -338,6 +369,10 @@
       if (done) roundWinners(+r).forEach(function (id) { w[id] = (w[id] || 0) + 1; });
     });
     return w;
+  }
+  // closest answer wins each round; most rounds won wins the game, points break ties
+  function standings(tot, w) {
+    return M.state.players.slice().sort(function (a, b) { return (w[b.id] || 0) - (w[a.id] || 0) || (tot[b.id] || 0) - (tot[a.id] || 0); });
   }
   function allIn(r) {
     var s = M.state, res = s.results[r] || {};
@@ -406,8 +441,8 @@
       if (winners.indexOf(myId) >= 0 && winners.length === 1) { TR.sfx.win(); }
     }
     var tot = totals(), w = wins();
-    $('#mpStand').innerHTML = s.players.slice().sort(function (a, b) { return (tot[b.id] || 0) - (tot[a.id] || 0); }).map(function (p, i) {
-      return '<div' + (p.id === myId ? ' class="me"' : '') + '><span>' + (i + 1) + '. <b>' + esc(p.name) + '</b>' + (w[p.id] ? ' · ' + w[p.id] + ' 👑' : '') + '</span><span class="pts">' + fmt(tot[p.id] || 0) + '</span></div>';
+    $('#mpStand').innerHTML = standings(tot, w).map(function (p, i) {
+      return '<div' + (p.id === myId ? ' class="me"' : '') + '><span>' + (i + 1) + '. <b>' + esc(p.name) + '</b> · ' + (w[p.id] || 0) + ' 👑</span><span class="pts">' + fmt(tot[p.id] || 0) + ' pts</span></div>';
     }).join('');
     var last = s.round >= s.settings.rounds, waiting = s.players.filter(function (p) { return p.online && !res[p.id]; }).length;
     $('#mpActs').innerHTML = M.isHost
@@ -417,15 +452,15 @@
 
   function showFinal() {
     var s = M.state, tot = totals(), w = wins();
-    var order = s.players.slice().sort(function (a, b) { return (tot[b.id] || 0) - (tot[a.id] || 0); });
-    var top = order.length ? tot[order[0].id] || 0 : 0, champs = order.filter(function (p) { return (tot[p.id] || 0) === top; });
+    var order = standings(tot, w);
+    var lead = order[0], champs = order.filter(function (p) { return (w[p.id] || 0) === (w[lead.id] || 0) && (tot[p.id] || 0) === (tot[lead.id] || 0); });
     var iWon = champs.some(function (p) { return p.id === myId; });
     var medals = ['🥇', '🥈', '🥉'];
     var html = '<div class="res-head"><div class="res-emoji">🏆</div><h2 class="res-title" id="sheetTitle">' +
       (champs.length > 1 ? "It's a draw!" : esc(champs[0].name) + ' wins!') + '</h2>' +
       '<p class="res-sub">' + s.settings.rounds + ' rounds · ' + (s.settings.game === 'mix' ? 'numbers & letters' : s.settings.game) + '</p></div>' +
       '<div class="summary podium">' + order.map(function (p, i) {
-        return '<div' + (p.id === myId ? ' class="me"' : '') + '><span>' + (medals[i] || (i + 1) + '.') + ' <b>' + esc(p.name) + '</b>' + (w[p.id] ? ' · ' + w[p.id] + ' round' + (w[p.id] > 1 ? 's' : '') + ' won' : '') + '</span><span class="pts">' + fmt(tot[p.id] || 0) + '</span></div>';
+        return '<div' + (p.id === myId ? ' class="me"' : '') + '><span>' + (medals[i] || (i + 1) + '.') + ' <b>' + esc(p.name) + '</b> · ' + (w[p.id] || 0) + ' round' + (w[p.id] === 1 ? '' : 's') + ' won</span><span class="pts">' + fmt(tot[p.id] || 0) + ' pts</span></div>';
       }).join('') + '</div>' +
       '<div class="sheet-actions">' + (M.isHost
         ? '<button class="btn" data-act="M-leave">End game</button><button class="btn primary" data-act="M-again">Play again</button>'
@@ -434,6 +469,22 @@
     TR.openSheet(html);
     if (iWon && !M.seen.final) { M.seen.final = 1; TR.confetti(); TR.sfx.win(); }
   }
+
+  // ---------- staying connected on phones ----------
+  var lock = null;
+  function wake(on) {
+    try {
+      if (on && 'wakeLock' in navigator && document.visibilityState === 'visible') navigator.wakeLock.request('screen').then(function (l) { lock = l; }, function () { });
+      if (!on && lock) { lock.release(); lock = null; }
+    } catch (e) { }
+  }
+  document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState !== 'visible' || !M.client) return;
+    wake(true);
+    if (!M.client.connected) { try { M.client.reconnect(); } catch (e) { } }
+    if (M.isHost) publishState();
+    else if (M.state && !M.joining) toHost({ t: 'join', name: TR.settings.name });
+  });
 
   // ---------- leaving ----------
   function leave(quiet) {
@@ -444,7 +495,7 @@
       } catch (e) { }
       var c = M.client; setTimeout(function () { c.end(true); }, 300);
     }
-    clearTimeout(M.pendingJoin); clearInterval(M.beat);
+    clearTimeout(M.pendingJoin); clearInterval(M.beat); wake(false);
     M = fresh();
     banner(null); renderStrip();
     if (!quiet) history.replaceState(null, '', location.pathname);

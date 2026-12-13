@@ -1,0 +1,417 @@
+/* Target Rush: letters game ("Word Rush") */
+(function () {
+  'use strict';
+  var TR = window.TR, $ = TR.$, fmt = TR.fmt, sfx = TR.sfx;
+  var ROUNDS = 5, MAXPTS = TR.MAXPTS, SLOTS = 9;
+  var VOWELS = { A: 15, E: 20, I: 13, O: 13, U: 6 };
+  var CONS = { B: 2, C: 3, D: 6, F: 2, G: 3, H: 2, J: 1, K: 1, L: 5, M: 4, N: 8, P: 4, Q: 1, R: 9, S: 9, T: 9, V: 1, W: 1, X: 1, Y: 1, Z: 1 };
+  // never suggested in the "best possible" reveal (still accepted if you play them)
+  var HIDE = /^(fuck|shit|cunt|twat|wank|bitch|bastard|slut|whore|fag|fagg|dyke|retard|spastic|spaz|chink|piss|cock|dick|prick|arse|tit|bollock|tranny|paki|pussy|bugger)(s|es|ed|ing|er|ers|y|ty|ted|ter|ot|ots)?$/;
+
+  var lstats = Object.assign({ games: 0, rounds: 0, points: 0, bestGame: 0, longest: '', nines: 0, maxed: 0 }, TR.store.get('lstats', {}));
+  var ldaily = TR.store.get('ldaily', {});
+  function save() { TR.store.set('lstats', lstats); TR.store.set('ldaily', ldaily); }
+
+  function pool(obj) { var a = []; Object.keys(obj).forEach(function (k) { for (var i = 0; i < obj[k]; i++) a.push(k); }); return a; }
+  function isVowel(c) { return 'AEIOU'.indexOf(c) >= 0; }
+  function points(len, maxLen) { return len && maxLen ? Math.round(MAXPTS * Math.pow(Math.min(1, len / maxLen), 2)) : 0; }
+
+  // ---------- dictionary ----------
+  var dict = null, dictP = null;
+  function loadDict() {
+    if (dictP) return dictP;
+    dictP = fetch('words.txt').then(function (r) { if (!r.ok) throw new Error('http ' + r.status); return r.text(); })
+      .then(function (t) {
+        var list = t.split('\n').filter(function (l) { return l && l.charAt(0) !== '#'; });
+        dict = { set: new Set(list), list: list };
+        return dict;
+      })
+      .catch(function (e) { dictP = null; throw e; });
+    return dictP;
+  }
+  function solveLetters(letters) {
+    var base = new Array(26).fill(0), cnt = new Array(26), found = [];
+    letters.forEach(function (c) { base[c.charCodeAt(0) - 65]++; });
+    outer: for (var w = 0; w < dict.list.length; w++) {
+      var word = dict.list[w];
+      for (var i = 0; i < 26; i++) cnt[i] = base[i];
+      for (var j = 0; j < word.length; j++) { if (--cnt[word.charCodeAt(j) - 97] < 0) continue outer; }
+      found.push(word);
+    }
+    found.sort(function (a, b) { return b.length - a.length || (a < b ? -1 : 1); });
+    return found;
+  }
+
+  // ---------- daily ----------
+  function dailyLetters(day) {
+    var rng = TR.mulberry32((day * 2246822519) ^ 0x1e77e7);
+    for (var tries = 0; tries < 40; tries++) {
+      var r = rng(), nv = r < .45 ? 3 : r < .9 ? 4 : 5;
+      var v = TR.shuffle(pool(VOWELS), rng), c = TR.shuffle(pool(CONS), rng);
+      var letters = TR.shuffle(v.slice(0, nv).concat(c.slice(0, SLOTS - nv)), rng);
+      var sol = solveLetters(letters);
+      if (sol.length && sol[0].length >= 7) return { day: day, letters: letters, nv: nv, sol: sol };
+    }
+    return { day: day, letters: letters, nv: nv, sol: sol };
+  }
+
+  // ---------- state ----------
+  var L = { mode: null, round: 0, score: 0, history: [], rack: [], word: [], best: '', phase: 'idle', timer: 30,
+    start: 0, deadline: 0, raf: 0, lastSec: -1, day: 0, vPool: [], cPool: [], sol: null, nextId: 1 };
+  var CIRC = 2 * Math.PI * 100;
+
+  function startQuick() {
+    L.mode = 'quick'; L.round = 0; L.score = 0; L.history = []; L.timer = TR.settings.timer;
+    TR.show('letters'); nextRound();
+  }
+
+  function startDaily() {
+    var day = TR.todayIndex();
+    if (ldaily[day]) { showDailyDone(ldaily[day]); return; }
+    L.mode = 'daily'; L.round = 1; L.score = 0; L.history = []; L.day = day; L.timer = TR.settings.timer;
+    TR.show('letters'); prep();
+    $('#lRound').textContent = 'Daily Letters #' + day;
+    $('#lPicker').hidden = true; $('#lReady').hidden = false;
+    $('#lReadyTitle').textContent = 'Daily Letters #' + day;
+    $('#lReadySub').textContent = 'Loading the dictionary…';
+    $('#lReadyBtn').disabled = true;
+    loadDict().then(function () {
+      if (L.mode !== 'daily' || L.phase !== 'pick') return;
+      var pz = dailyLetters(day);
+      $('#lReadySub').textContent = pz.nv + ' vowels · ' + (L.timer ? L.timer + ' seconds' : 'no clock') + ' · one go only';
+      $('#lReadyBtn').disabled = false;
+      $('#lReadyBtn').onclick = function () {
+        $('#lReady').hidden = true;
+        L.sol = pz.sol;
+        var i = 0;
+        (function next() {
+          if (L.phase !== 'pick') return;
+          addLetter(pz.letters[i++]);
+          if (i < SLOTS) setTimeout(next, 110);
+        })();
+      };
+    }, function () { $('#lReadySub').textContent = "Couldn't load the dictionary. Check your connection and try again."; });
+  }
+
+  function nextRound() {
+    L.round++; prep();
+    $('#lRound').textContent = 'Round ' + L.round + ' / ' + ROUNDS;
+    $('#lReady').hidden = true; $('#lPicker').hidden = false;
+    loadDict().catch(function () { TR.toast("Couldn't load the dictionary"); });
+  }
+
+  function prep() {
+    cancelAnimationFrame(L.raf);
+    L.phase = 'pick'; L.rack = []; L.word = []; L.best = ''; L.sol = null;
+    L.vPool = TR.shuffle(pool(VOWELS), Math.random); L.cPool = TR.shuffle(pool(CONS), Math.random);
+    var scr = $('#letters'); scr.classList.add('picking'); scr.classList.remove('locked');
+    setRing(1); $('#lWrap').className = 'target-wrap small stage-ok';
+    $('#lClock').textContent = L.timer ? L.timer + 's' : 'Relaxed';
+    $('#lBestLen').textContent = '–';
+    $('#lBest').innerHTML = 'Choose your nine letters';
+    $('#lScore').textContent = fmt(L.score);
+    $('#lScoreChip').style.visibility = L.mode === 'daily' ? 'hidden' : '';
+    render(); updatePicker();
+  }
+
+  function counts() { var v = 0; L.rack.forEach(function (t) { if (t.vowel) v++; }); return { v: v, c: L.rack.length - v }; }
+  function canPick(kind) {
+    var k = counts(), left = SLOTS - L.rack.length - 1;
+    if (left < 0) return false;
+    return kind === 'v' ? (k.v < 5 && left >= Math.max(0, 4 - k.c)) : (k.c < 6 && left >= Math.max(0, 3 - k.v));
+  }
+  function updatePicker() {
+    $('#lVowel').disabled = L.phase !== 'pick' || !canPick('v');
+    $('#lCons').disabled = L.phase !== 'pick' || !canPick('c');
+    var k = counts();
+    $('#lVowel').dataset.n = k.v; $('#lCons').dataset.n = k.c;
+  }
+
+  function pick(kind) {
+    if (L.phase !== 'pick' || L.mode === 'daily' || !canPick(kind)) return;
+    addLetter((kind === 'v' ? L.vPool : L.cPool).pop());
+  }
+  function autoPick() {
+    if (L.phase !== 'pick' || L.mode === 'daily' || L.auto) return;
+    L.auto = true;
+    (function step() {
+      if (L.phase !== 'pick' || L.rack.length >= SLOTS) { L.auto = false; return; }
+      var k = counts(), wantV = k.v < 3 ? true : k.c < 4 ? false : Math.random() < .38;
+      var kind = wantV ? (canPick('v') ? 'v' : 'c') : (canPick('c') ? 'c' : 'v');
+      addLetter((kind === 'v' ? L.vPool : L.cPool).pop());
+      setTimeout(step, 120);
+    })();
+  }
+
+  function addLetter(ch) {
+    var t = { id: L.nextId++, ch: ch, vowel: isVowel(ch), fresh: true };
+    L.rack.push(t);
+    sfx.flip(L.rack.length % 6);
+    render(); updatePicker();
+    t.fresh = false;
+    if (L.rack.length === SLOTS) {
+      $('#lPicker').hidden = true;
+      loadDict().then(function () {
+        if (!L.sol) L.sol = solveLetters(L.rack.map(function (x) { return x.ch; }));
+        setTimeout(begin, 450);
+      }, function () { TR.toast("Couldn't load the dictionary. Check your connection."); });
+    }
+  }
+
+  function begin() {
+    if (L.phase !== 'pick') return;
+    L.phase = 'play';
+    $('#letters').classList.remove('picking');
+    $('#lBest').innerHTML = 'Tap letters to spell a word';
+    L.start = performance.now(); L.deadline = L.start + L.timer * 1000; L.lastSec = -1;
+    sfx.land(); render();
+    L.raf = requestAnimationFrame(tick);
+  }
+
+  function setRing(frac) { $('#lRingFill').style.strokeDashoffset = (CIRC * (1 - frac)).toFixed(2); }
+  function tick() {
+    if (L.phase !== 'play') return;
+    var now = performance.now();
+    if (L.timer) {
+      var left = Math.max(0, L.deadline - now), frac = left / (L.timer * 1000), sec = Math.ceil(left / 1000);
+      setRing(frac); $('#lClock').textContent = sec + 's';
+      $('#lWrap').className = 'target-wrap small ' + (frac > .5 ? 'stage-ok' : frac > .2 ? 'stage-warn' : 'stage-danger');
+      if (sec !== L.lastSec) { if (sec <= 5 && sec > 0) sfx.tick(sec <= 3); L.lastSec = sec; }
+      if (left <= 0) { sfx.end(); endRound(); return; }
+    } else $('#lClock').textContent = TR.fmtTime(now - L.start);
+    L.raf = requestAnimationFrame(tick);
+  }
+
+  // ---------- board ----------
+  function current() { return L.word.map(function (id) { return L.rack.find(function (t) { return t.id === id; }).ch; }).join(''); }
+  function isWord(w) { return w.length >= 2 && dict && dict.set.has(w.toLowerCase()); }
+
+  function render(popWord) {
+    var rack = $('#lRack'), html = '';
+    for (var i = 0; i < SLOTS; i++) {
+      var t = L.rack[i];
+      if (!t) { html += '<div class="ltile empty"></div>'; continue; }
+      var used = L.word.indexOf(t.id) >= 0;
+      html += '<button class="ltile ' + (t.vowel ? 'vowel' : 'cons') + (used ? ' used' : '') + (t.fresh ? ' flip' : '') + '" data-id="' + t.id + '" aria-label="' + t.ch + '">' + t.ch + '</button>';
+    }
+    rack.innerHTML = html;
+    var w = current(), valid = isWord(w), wh = '';
+    for (var j = 0; j < SLOTS; j++) {
+      if (j < L.word.length) wh += '<button class="wtile' + (valid ? ' valid' : '') + (popWord && j === L.word.length - 1 ? ' pop' : '') + '" data-pos="' + j + '">' + w.charAt(j) + '</button>';
+      else wh += '<div class="wtile empty"></div>';
+    }
+    var row = $('#lWord'); row.innerHTML = wh; row.classList.toggle('valid', valid);
+    $('#lClear').disabled = !L.word.length;
+  }
+
+  function afterChange(added) {
+    var w = current();
+    render(added);
+    if (L.phase !== 'play') return;
+    if (isWord(w) && w.length > L.best.length) {
+      L.best = w;
+      $('#lBestLen').textContent = w.length;
+      var el = $('#lBestLen'); el.classList.remove('landed'); void el.offsetWidth; el.classList.add('landed');
+      sfx.combine();
+      if (L.sol && L.sol.length && w.length >= L.sol[0].length) { endRound(); return; }
+    } else if (added) sfx.tap();
+    showBest();
+  }
+  function showBest() {
+    $('#lBest').innerHTML = L.best ? 'Best: <b>' + L.best + '</b><span class="off near">' + L.best.length + ' letters</span>' : 'Tap letters to spell a word';
+  }
+
+  function tapRack(id) {
+    if (L.phase !== 'play') return;
+    var pos = L.word.indexOf(id);
+    if (pos >= 0) { L.word.splice(pos, 1); afterChange(false); sfx.tap(); }
+    else { L.word.push(id); afterChange(true); }
+  }
+  function tapWord(pos) { if (L.phase !== 'play') return; L.word.splice(pos, 1); sfx.tap(); afterChange(false); }
+  function clearWord() { if (L.phase !== 'play' || !L.word.length) return; L.word = []; sfx.tap(); afterChange(false); }
+  function backspace() { if (L.phase !== 'play' || !L.word.length) return; L.word.pop(); sfx.tap(); afterChange(false); }
+  function shuffleRack() {
+    if (L.phase !== 'play') return;
+    L.rack = TR.shuffle(L.rack.slice(), Math.random); sfx.roll(); render();
+    document.querySelectorAll('#lRack .ltile').forEach(function (el, i) { el.style.animationDelay = (i * 25) + 'ms'; el.classList.add('flip'); });
+  }
+  function typeLetter(ch) {
+    var t = L.rack.find(function (x) { return x.ch === ch && L.word.indexOf(x.id) < 0; });
+    if (t) { L.word.push(t.id); afterChange(true); }
+    else { sfx.error(); var r = $('#lWord'); r.classList.remove('shake'); void r.offsetWidth; r.classList.add('shake'); }
+  }
+
+  // ---------- end of round ----------
+  function endRound() {
+    if (L.phase !== 'play') return;
+    L.phase = 'over'; cancelAnimationFrame(L.raf);
+    var elapsed = performance.now() - L.start;
+    $('#letters').classList.add('locked');
+    render();
+    var letters = L.rack.map(function (t) { return t.ch; });
+    var sol = L.sol || [], maxLen = sol.length ? sol[0].length : 0;
+    var pts = points(L.best.length, maxLen);
+    var rec = { letters: letters.join(''), word: L.best, len: L.best.length, maxLen: maxLen, points: pts, time: elapsed };
+    L.history.push(rec); L.score += pts;
+    lstats.rounds++; lstats.points += pts;
+    if (L.best.length > lstats.longest.length) lstats.longest = L.best;
+    if (L.best.length === 9) lstats.nines++;
+    if (L.best && L.best.length === maxLen) lstats.maxed++;
+    var maxed = L.best && L.best.length === maxLen;
+    if (maxed) { sfx.win(); TR.confetti(); } else if (pts >= 1500) sfx.near(); else sfx.miss();
+    if (L.mode === 'quick') $('#lScore').textContent = fmt(L.score);
+    if (L.mode === 'daily') { rec.day = L.day; ldaily[L.day] = rec; lstats.games++; }
+    var gameOver = L.mode === 'daily' || L.round >= ROUNDS, newBest = false;
+    if (L.mode === 'quick' && gameOver) { lstats.games++; if (L.score > lstats.bestGame) { newBest = true; lstats.bestGame = L.score; } }
+    L.newBest = newBest;
+    save();
+    setTimeout(function () { roundSheet(rec, sol, gameOver); }, maxed ? 900 : 500);
+  }
+
+  function verdict(rec) {
+    if (!rec.word) return { e: '😶', t: 'No word this time' };
+    if (rec.len === rec.maxLen) return rec.len === 9 ? { e: '🌟', t: 'Nine-letter word!' } : { e: '🎯', t: 'Perfect!' };
+    var r = rec.len / rec.maxLen;
+    return r >= .8 ? { e: '🔥', t: 'So close!' } : r >= .6 ? { e: '👏', t: 'Nice word!' } : { e: '🙂', t: 'Keep at it' };
+  }
+  function wordTiles(w, cls) {
+    return '<div class="mini-word ' + (cls || '') + '">' + w.split('').map(function (c) { return '<span>' + c + '</span>'; }).join('') + '</div>';
+  }
+  function possibleHtml(sol, mine) {
+    var show = sol.filter(function (w) { return !HIDE.test(w); });
+    if (!show.length) return '';
+    var top = show[0].length, list = show.filter(function (w) { return w.length === top; }).slice(0, 8);
+    if (list.length < 4) list = list.concat(show.filter(function (w) { return w.length === top - 1; }).slice(0, 6 - list.length));
+    return '<div class="method"><h3>Best possible: ' + top + ' letters</h3><div class="word-chips">' + list.map(function (w, i) {
+      return '<span class="wchip' + (w.toUpperCase() === mine ? ' mine' : '') + '" style="animation-delay:' + (300 + i * 90) + 'ms">' + w.toUpperCase() + '<i>' + w.length + '</i></span>';
+    }).join('') + '</div></div>';
+  }
+
+  function roundSheet(rec, sol, gameOver) {
+    var v = verdict(rec);
+    var html = '<div class="res-head"><div class="res-emoji">' + v.e + '</div><h2 class="res-title" id="sheetTitle">' + v.t + '</h2>' +
+      (rec.word ? wordTiles(rec.word, 'big') + '<p class="res-sub">' + rec.len + ' letters · longest possible ' + rec.maxLen + '</p>'
+        : '<p class="res-sub">Longest possible was ' + rec.maxLen + ' letters</p>') +
+      TR.scoreMeter(rec.points) + '</div>' +
+      '<div class="method"><h3>Your letters</h3>' + wordTiles(rec.letters, 'rackview') + '</div>' +
+      possibleHtml(sol, rec.word) +
+      '<div class="sheet-actions">';
+    if (L.mode === 'daily') html += '<button class="btn" data-act="L-home">Home</button><button class="btn primary" data-act="L-share">Share result</button>';
+    else if (!gameOver) html += '<button class="btn" data-act="L-home">Quit</button><button class="btn primary" data-act="L-next">Next round →</button>';
+    else html += '<button class="btn violet" data-act="L-final" style="grid-column:1/-1">See final score</button>';
+    html += '</div>' + (L.mode === 'daily' ? '<p class="next-daily" data-next></p>' : '');
+    TR.openSheet(html);
+  }
+
+  function finalSheet() {
+    var rows = L.history.map(function (h, i) {
+      return '<div><span>Round ' + (i + 1) + ' · <b>' + (h.word || '—') + '</b> (' + h.len + '/' + h.maxLen + ')</span><span class="pts' + (h.points ? '' : ' zero') + '">+' + fmt(h.points) + '</span></div>';
+    }).join('');
+    var s = L.score, line = s >= 22500 ? 'Walking dictionary!' : s >= 17500 ? 'Wordsmith.' : s >= 12500 ? 'Solid game.' : s >= 7500 ? 'Warming up…' : 'Tricky letters. Go again?';
+    var html = '<div class="res-head"><div class="res-emoji">🏁</div><h2 class="res-title" id="sheetTitle">' + line + '</h2>' +
+      '<div class="big-score" data-count="' + s + '">0</div><div class="big-max">out of ' + fmt(ROUNDS * MAXPTS) + '</div>' +
+      '<p class="res-sub">Best ever ' + fmt(lstats.bestGame) + '</p>' + (L.newBest ? '<span class="new-best">NEW PERSONAL BEST</span>' : '') + '</div>' +
+      '<div class="summary">' + rows + '</div>' +
+      '<div class="sheet-actions"><button class="btn" data-act="L-home">Home</button><button class="btn primary" data-act="L-again">Play again</button></div>';
+    if (L.newBest) TR.confetti();
+    TR.openSheet(html);
+  }
+
+  function showDailyDone(rec) {
+    var v = verdict(rec);
+    L.viewRec = rec;
+    TR.openSheet('<div class="res-head"><div class="res-emoji">' + v.e + '</div><h2 class="res-title" id="sheetTitle">Daily Letters #' + rec.day + ' done</h2>' +
+      (rec.word ? wordTiles(rec.word, 'big') : '') +
+      '<p class="res-sub">' + (rec.word ? rec.len + ' letters' : 'No word') + ' · longest possible ' + rec.maxLen + '</p>' + TR.scoreMeter(rec.points) + '</div>' +
+      '<div class="sheet-actions"><button class="btn" data-act="L-close">Close</button><button class="btn primary" data-act="L-share">Share result</button></div>' +
+      '<p class="next-daily" data-next></p>');
+  }
+
+  function share() {
+    var rec = L.viewRec && L.mode !== 'daily' ? L.viewRec : ldaily[L.day] || L.viewRec;
+    if (!rec) return;
+    var bar = ''; for (var i = 0; i < rec.maxLen; i++) bar += i < rec.len ? (rec.len === rec.maxLen ? '🟩' : '🟨') : '⬛';
+    var text = 'Target Rush · Daily Letters #' + rec.day + '\n' + (rec.word ? rec.len + '-letter word' : 'No word') + ' (best possible ' + rec.maxLen + ')\n' +
+      bar + '  ' + fmt(rec.points) + ' / ' + fmt(MAXPTS) + '\n';
+    var url = location.origin + location.pathname;
+    if (navigator.share) navigator.share({ title: 'Target Rush', text: text, url: url }).catch(function () { });
+    else if (navigator.clipboard) navigator.clipboard.writeText(text + url).then(function () { TR.toast('Copied! Paste it anywhere'); }, function () { TR.toast('Could not copy'); });
+    else TR.toast('Sharing not supported here');
+  }
+
+  function stop() { cancelAnimationFrame(L.raf); L.phase = 'idle'; L.mode = null; L.auto = false; }
+
+  // ---------- home & stats ----------
+  function lStreak() { var d = TR.todayIndex(), n = 0; if (!ldaily[d]) d--; while (ldaily[d]) { n++; d--; } return n; }
+  function renderHome() {
+    var day = TR.todayIndex(), rec = ldaily[day];
+    $('#lDailyTitle').textContent = 'Daily Letters #' + day;
+    $('#lDailyCard').classList.toggle('done', !!rec);
+    $('#lDailySub').textContent = rec ? (rec.word ? rec.len + '-letter word (best ' + rec.maxLen + ') · ' + fmt(rec.points) + ' pts' : 'No word today · come back tomorrow')
+      : 'Same nine letters for everyone · a 7+ letter word is always possible';
+    $('#lDailyGo').textContent = rec ? '✓ Done' : 'Play';
+  }
+  function homeStats() {
+    if (!lstats.rounds) return '';
+    return '<div><b>' + fmt(Math.round(lstats.points / lstats.rounds)) + '</b><span>Avg round</span></div>' +
+      '<div><b>' + fmt(lstats.bestGame) + '</b><span>Best game</span></div>' +
+      '<div><b>' + lStreak() + '🔥</b><span>Daily streak</span></div>';
+  }
+  function statsHtml() {
+    if (!lstats.rounds) return '';
+    return '<h3 class="stats-sub">Letters</h3><div class="stat-grid">' +
+      '<div><b>' + lstats.rounds + '</b><span>Rounds</span></div>' +
+      '<div><b>' + fmt(Math.round(lstats.points / lstats.rounds)) + '</b><span>Avg round</span></div>' +
+      '<div><b>' + fmt(lstats.bestGame) + '</b><span>Best game</span></div>' +
+      '<div><b>' + Math.round(lstats.maxed / lstats.rounds * 100) + '%</b><span>Perfect</span></div>' +
+      '<div><b>' + lstats.nines + '</b><span>9-letter</span></div>' +
+      '<div><b>' + lStreak() + '</b><span>Streak</span></div></div>' +
+      (lstats.longest ? '<p class="longest">Longest word: <b>' + lstats.longest + '</b></p>' : '');
+  }
+
+  function action(a) {
+    if (a === 'next') { TR.closeSheet(); nextRound(); }
+    else if (a === 'final') finalSheet();
+    else if (a === 'again') { TR.closeSheet(); startQuick(); }
+    else if (a === 'home') { TR.closeSheet(); TR.goHome(); }
+    else if (a === 'close') { TR.closeSheet(); }
+    else if (a === 'share') share();
+  }
+
+  function key(e) {
+    var k = e.key;
+    if (L.phase === 'pick' && L.mode !== 'daily') {
+      if (k === 'v' || k === 'V') pick('v'); else if (k === 'c' || k === 'C') pick('c');
+      return;
+    }
+    if (L.phase !== 'play') return;
+    if (/^[a-zA-Z]$/.test(k)) typeLetter(k.toUpperCase());
+    else if (k === 'Backspace') { e.preventDefault(); backspace(); }
+    else if (k === 'Escape' || k === ' ') { e.preventDefault(); clearWord(); }
+    else if (k === 'Enter') { e.preventDefault(); endRound(); }
+  }
+
+  // ---------- events ----------
+  $('#lDailyCard').addEventListener('click', startDaily);
+  $('#lQuickCard').addEventListener('click', startQuick);
+  $('#lVowel').addEventListener('click', function () { pick('v'); });
+  $('#lCons').addEventListener('click', function () { pick('c'); });
+  $('#lAuto').addEventListener('click', autoPick);
+  $('#lRack').addEventListener('click', function (e) { var b = e.target.closest('.ltile[data-id]'); if (b) tapRack(+b.dataset.id); });
+  $('#lWord').addEventListener('click', function (e) { var b = e.target.closest('.wtile[data-pos]'); if (b) tapWord(+b.dataset.pos); });
+  $('#lShuffle').addEventListener('click', shuffleRack);
+  $('#lClear').addEventListener('click', clearWord);
+  $('#lLock').addEventListener('click', endRound);
+  $('#lQuit').addEventListener('click', function () {
+    if (L.phase === 'play' && !confirm('Leave this game?')) return;
+    TR.goHome();
+  });
+
+  window.TRLetters = {
+    action: action, key: key, stop: stop, renderHome: renderHome, homeStats: homeStats, statsHtml: statsHtml,
+    active: function () { return $('#letters').classList.contains('active') && $('#sheetOverlay').hidden; },
+    playing: function () { return L.phase === 'play'; },
+    _solve: function (letters) { return loadDict().then(function () { return solveLetters(letters); }); }
+  };
+  TR.renderHome();
+})();

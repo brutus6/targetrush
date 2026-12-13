@@ -1,7 +1,9 @@
 # Target Rush
 
-A fast numbers game: six number tiles, a three-digit target, and 30 seconds.
-Combine numbers with + − × ÷ (whole, positive answers only) to hit the target.
+Two fast brain games with the same look:
+
+- **Numbers:** six number tiles, a three-digit target, 30 seconds. Combine with + − × ÷ (whole, positive answers only).
+- **Letters (Word Rush):** pick vowels and consonants to get nine letters, then find the longest word.
 
 **Play:** https://brutus6.github.io/Countdown/
 
@@ -11,3 +13,8 @@ Combine numbers with + − × ÷ (whole, positive answers only) to hit the targe
 - Clock: 30s, 60s or relaxed. Works offline and can be added to your home screen.
 
 Plain HTML/CSS/JS, no build step. `solver.js` runs in a Web Worker.
+
+Scoring is GeoGuessr-style: up to 5,000 points a round, sliding smoothly with how close you get.
+
+## Word list
+`words.txt` is built from SCOWL/ESDB (British -ise and -ize spellings, size 60) by `build_words.py`. Copyright 2000-2026 Kevin Atkinson; the full notice is at the top of `words.txt`.

@@ -455,7 +455,7 @@
     $('#sheetOverlay').hidden = false;
     clearInterval(nextTimer);
     var nd = document.querySelector('[data-next]');
-    if (nd) { var upd = function () { nd.textContent = 'New Daily Target in ' + untilMidnight(); }; upd(); nextTimer = setInterval(upd, 1000); }
+    if (nd) { var upd = function () { nd.textContent = 'New daily puzzles in ' + untilMidnight(); }; upd(); nextTimer = setInterval(upd, 1000); }
     document.querySelectorAll('#sheetBody [data-count]').forEach(function (el) { countUp(el, 0, +el.dataset.count, 1100, true); });
     document.querySelectorAll('#sheetBody .meter-fill').forEach(function (el) { requestAnimationFrame(function () { requestAnimationFrame(function () { el.style.width = el.dataset.w + '%'; }); }); });
     var first = $('#sheetBody .btn.primary, #sheetBody .btn.violet'); if (first) setTimeout(function () { first.focus({ preventScroll: true }); }, 400);
@@ -490,6 +490,7 @@
 
   function goHome() {
     cancelAnimationFrame(G.raf); G.phase = 'idle'; G.mode = null;
+    if (window.TRLetters) TRLetters.stop();
     renderHome(); show('home');
   }
 
@@ -512,6 +513,13 @@
       '<div><b>' + fmt(stats.bestGame) + '</b><span>Best game</span></div>' +
       '<div><b>' + streak + '🔥</b><span>Daily streak</span></div>' : '';
     document.body.classList.toggle('muted', !settings.sound);
+    var tab = settings.tab === 'letters' ? 'letters' : 'numbers';
+    document.querySelectorAll('#gameSwitch button').forEach(function (b) { b.setAttribute('aria-checked', String(b.dataset.g === tab)); });
+    $('#gameSwitch').dataset.on = tab;
+    $('#numbersCards').hidden = tab !== 'numbers'; $('#lettersCards').hidden = tab !== 'letters';
+    $('#tagline').innerHTML = tab === 'letters' ? 'Nine letters. One long word. <b>Thirty seconds.</b>' : 'Six numbers. One target. <b>Thirty seconds.</b>';
+    if (tab === 'letters') $('#homeStats').innerHTML = window.TRLetters ? TRLetters.homeStats() : '';
+    if (window.TRLetters) TRLetters.renderHome();
   }
 
   function dailyStreak() {
@@ -536,6 +544,7 @@
     $('#distChart').innerHTML = '<h3>How close you get</h3>' + rows.map(function (x) {
       return '<div class="dist-row"><span>' + x[0] + '</span><div class="dist-bar" style="width:' + Math.max(8, x[1] / mx * 100) + '%">' + x[1] + '</div></div>';
     }).join('');
+    $('#lStatsBox').innerHTML = window.TRLetters ? TRLetters.statsHtml() : '';
     $('#statsOverlay').hidden = false;
   }
 
@@ -568,7 +577,7 @@
   $('#dailyCard').addEventListener('click', startDaily);
   $('#quickCard').addEventListener('click', startQuick);
   $('#brandBtn').addEventListener('click', function () {
-    if (G.phase === 'play' && !confirm('Leave this round?')) return;
+    if ((G.phase === 'play' || (window.TRLetters && TRLetters.playing())) && !confirm('Leave this round?')) return;
     closeSheet(); goHome();
   });
   $('#quitBtn').addEventListener('click', function () {
@@ -584,6 +593,10 @@
     if (settings.sound) sfx.combine();
     toast(settings.sound ? 'Sound on' : 'Sound off');
   });
+  $('#gameSwitch').addEventListener('click', function (e) {
+    var b = e.target.closest('button'); if (!b || settings.tab === b.dataset.g) return;
+    settings.tab = b.dataset.g; saveAll(); renderHome(); sfx.tap();
+  });
   $('#helpBtn').addEventListener('click', function () { $('#helpOverlay').hidden = false; });
   $('#statsBtn').addEventListener('click', openStats);
   document.querySelectorAll('.overlay.center').forEach(function (o) {
@@ -595,7 +608,11 @@
   $('#undoBtn').addEventListener('click', undo);
   $('#resetBtn').addEventListener('click', reset);
   $('#lockBtn').addEventListener('click', function () { endRound('lock'); });
-  $('#sheetBody').addEventListener('click', function (e) { var b = e.target.closest('[data-act]'); if (b) sheetAction(b.dataset.act); });
+  $('#sheetBody').addEventListener('click', function (e) {
+    var b = e.target.closest('[data-act]'); if (!b) return;
+    var a = b.dataset.act;
+    if (a.indexOf('L-') === 0) window.TRLetters.action(a.slice(2)); else sheetAction(a);
+  });
 
   document.addEventListener('keydown', function (e) {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
@@ -603,9 +620,11 @@
     if (k === 'Escape') {
       var open = document.querySelector('.overlay.center:not([hidden])');
       if (open) { open.hidden = true; return; }
+      if (window.TRLetters && TRLetters.active()) { TRLetters.key(e); return; }
       if (G.phase === 'play') { G.selected = null; G.op = null; render(); }
       return;
     }
+    if (window.TRLetters && TRLetters.active()) { TRLetters.key(e); return; }
     if (G.phase === 'pick' && !$('#picker').hidden && /^[0-4]$/.test(k)) { pickBig(+k); return; }
     if (G.phase !== 'play') return;
     if (/^[1-6]$/.test(k)) { var t = G.tiles[+k - 1]; if (t) tapTile(t.id); }
@@ -616,6 +635,11 @@
     else if (k === 'Backspace' || k === 'u') undo();
     else if (k === 'Enter') { e.preventDefault(); endRound('lock'); }
   });
+
+  // shared helpers for the letters game (letters.js)
+  window.TR = { $: $, sfx: sfx, tone: tone, buzz: buzz, toast: toast, show: show, fmt: fmt, fmtTime: fmtTime, store: store,
+    settings: settings, confetti: confetti, openSheet: openSheet, closeSheet: closeSheet, goHome: goHome, renderHome: renderHome,
+    mulberry32: mulberry32, shuffle: shuffle, todayIndex: todayIndex, scoreMeter: scoreMeter, MAXPTS: MAXPTS, esc: esc };
 
   // first visit: show the rules
   renderHome();

@@ -318,3 +318,18 @@ kbd { font-family: inherit; font-size: 11px; padding: 2px 6px; border-radius: 6p
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
 }
+
+/* GeoGuessr-style score meter */
+.meter { margin: 14px auto 0; max-width: 360px; }
+.meter-num { font-variant-numeric: tabular-nums; }
+.meter-num b { font-size: 40px; font-weight: 800; letter-spacing: -.02em; }
+.meter-num span { color: var(--muted); font-size: 14px; font-weight: 600; }
+.meter-track { height: 12px; margin-top: 8px; border-radius: 999px; background: rgba(255,255,255,.08); overflow: hidden; }
+.meter-fill { height: 100%; width: 0; border-radius: inherit; transition: width 1.1s cubic-bezier(.2,.8,.2,1);
+  background: linear-gradient(90deg, var(--mint-2), var(--mint)); box-shadow: 0 0 18px rgba(94,234,212,.6); }
+.meter.hi .meter-num b { color: var(--mint); }
+.meter.mid .meter-num b { color: var(--amber); }
+.meter.mid .meter-fill { background: linear-gradient(90deg, #fde68a, var(--amber)); box-shadow: 0 0 18px rgba(251,191,36,.5); }
+.meter.lo .meter-num b { color: var(--rose); }
+.meter.lo .meter-fill { background: linear-gradient(90deg, #fda4af, var(--rose)); box-shadow: 0 0 18px rgba(251,113,133,.5); }
+.big-max { color: var(--muted); font-size: 14px; font-weight: 600; margin-top: 4px; }

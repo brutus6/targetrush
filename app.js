@@ -6,6 +6,8 @@
   var LAUNCH = Date.UTC(2026, 11, 13);
   var BIGS = [25, 50, 75, 100];
   var ROUNDS = 5;
+  var MAXPTS = 5000;   // per round, GeoGuessr-style
+  var DECAY = 15;      // points fall smoothly with distance: 5000·e^(−d/15)
 
   // ---------- storage ----------
   var store = {
@@ -15,6 +17,7 @@
   var settings = Object.assign({ timer: 30, sound: true }, store.get('settings', {}));
   var stats = Object.assign({ games: 0, rounds: 0, exact: 0, within5: 0, within10: 0, miss: 0, bestGame: 0, points: 0 }, store.get('stats', {}));
   var daily = store.get('daily', {});
+  if (!stats.v2) { stats.v2 = true; stats.bestGame = 0; stats.points = 0; stats.scored = 0; }  // old 10-point scale
   function saveAll() { store.set('settings', settings); store.set('stats', stats); store.set('daily', daily); }
 
   // ---------- solver (worker with fallback) ----------
@@ -106,7 +109,8 @@
     window.scrollTo(0, 0);
   }
   function fmtTime(ms) { var s = Math.round(ms / 1000); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); }
-  function points(dist) { return dist === 0 ? 10 : dist <= 5 ? 7 : dist <= 10 ? 5 : 0; }
+  function points(dist) { return Math.round(MAXPTS * Math.exp(-dist / DECAY)); }
+  function fmt(n) { return Number(n).toLocaleString('en-GB'); }
   function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
   function stepHtml(s) { return s.a + ' ' + s.op + ' ' + s.b + ' = <b>' + s.r + '</b>'; }
 
@@ -155,7 +159,7 @@
     setRing(1); $('#targetWrap').className = 'target-wrap stage-ok';
     $('#clock').textContent = G.timer ? G.timer + 's' : 'Relaxed';
     $('#closest').innerHTML = '&nbsp;';
-    $('#scoreVal').textContent = G.score;
+    $('#scoreVal').textContent = fmt(G.score);
     $('#scoreChip').style.visibility = G.mode === 'daily' ? 'hidden' : '';
     var html = ''; for (var i = 0; i < 6; i++) html += '<div class="tile back"></div>';
     $('#tiles').innerHTML = html;
@@ -345,12 +349,12 @@
     var dist = G.best.dist, pts = points(dist);
     var rec = { target: G.target, best: G.best.tile.value, dist: dist, points: pts, time: G.elapsed, mine: chainOf(G.best.tile) };
     G.history.push(rec); G.score += pts;
-    stats.rounds++; stats.points += pts;
+    stats.rounds++; stats.points += pts; stats.scored = (stats.scored || 0) + 1;
     if (dist === 0) stats.exact++; else if (dist <= 5) stats.within5++; else if (dist <= 10) stats.within10++; else stats.miss++;
 
     if (dist === 0) { sfx.win(); confetti(); }
     else if (pts) sfx.near(); else sfx.miss();
-    if (pts && G.mode === 'quick') { var sc = $('#scoreChip'); $('#scoreVal').textContent = G.score; sc.classList.remove('bump'); void sc.offsetWidth; sc.classList.add('bump'); }
+    if (pts && G.mode === 'quick') { var sc = $('#scoreChip'); countUp($('#scoreVal'), G.score - pts, G.score, 900); sc.classList.remove('bump'); void sc.offsetWidth; sc.classList.add('bump'); }
 
     if (G.mode === 'daily') {
       rec.day = G.day; daily[G.day] = rec; stats.games++;
@@ -380,7 +384,7 @@
     var v = verdict(rec.dist, rec.dist === 0 ? 'exact' : (G.timer && rec.time >= G.timer * 1000 - 50 ? 'time' : 'lock'));
     var sub = rec.dist === 0 ? 'Solved in ' + fmtTime(rec.time) : rec.best + ' is ' + rec.dist + ' away from ' + rec.target;
     var html = '<div class="res-head"><div class="res-emoji">' + v.e + '</div><h2 class="res-title" id="sheetTitle">' + v.t + '</h2>' +
-      '<p class="res-sub">' + sub + '</p><span class="res-points' + (rec.points ? '' : ' zero') + '">+' + rec.points + ' pts</span></div>' +
+      '<p class="res-sub">' + sub + '</p>' + scoreMeter(rec.points) + '</div>' +
       '<div class="res-cmp"><div><span>TARGET</span><b>' + rec.target + '</b></div><div><span>YOURS</span><b>' + rec.best + '</b></div></div>';
     html += methodHtml('Your working', rec.mine, 'You kept one of the starting numbers.', 0);
     if (rec.dist !== 0 && sol) {
@@ -400,15 +404,15 @@
   }
 
   function showFinal() {
-    var max = ROUNDS * 10;
+    var max = ROUNDS * MAXPTS;
     var rows = G.history.map(function (h, i) {
-      return '<div><span>Round ' + (i + 1) + ' · target <b>' + h.target + '</b> · you ' + h.best + '</span><span class="pts' + (h.points ? '' : ' zero') + '">+' + h.points + '</span></div>';
+      return '<div><span>Round ' + (i + 1) + ' · target <b>' + h.target + '</b> · you ' + h.best + '</span><span class="pts' + (h.points ? '' : ' zero') + '">+' + fmt(h.points) + '</span></div>';
     }).join('');
     var exact = G.history.filter(function (h) { return h.dist === 0; }).length;
-    var line = G.score >= 45 ? 'Maths machine!' : G.score >= 35 ? 'Seriously sharp.' : G.score >= 20 ? 'Solid game.' : G.score >= 10 ? 'Warming up…' : 'Tough numbers. Go again?';
+    var line = G.score >= 22500 ? 'Maths machine!' : G.score >= 17500 ? 'Seriously sharp.' : G.score >= 12500 ? 'Solid game.' : G.score >= 7500 ? 'Warming up…' : 'Tough numbers. Go again?';
     var html = '<div class="res-head"><div class="res-emoji">🏁</div><h2 class="res-title" id="sheetTitle">' + line + '</h2>' +
-      '<div class="big-score">' + G.score + '<span style="font-size:28px"> / ' + max + '</span></div>' +
-      '<p class="res-sub">' + exact + ' of ' + ROUNDS + ' exact · best ever ' + stats.bestGame + '</p>' +
+      '<div class="big-score" data-count="' + G.score + '">0</div><div class="big-max">out of ' + fmt(max) + '</div>' +
+      '<p class="res-sub">' + exact + ' of ' + ROUNDS + ' exact · best ever ' + fmt(stats.bestGame) + '</p>' +
       (G._newBest ? '<span class="new-best">NEW PERSONAL BEST</span>' : '') + '</div>' +
       '<div class="summary">' + rows + '</div>' +
       '<div class="sheet-actions"><button class="btn" data-act="home">Home</button><button class="btn primary" data-act="again">Play again</button></div>';
@@ -420,12 +424,29 @@
     var v = verdict(rec.dist, 'lock');
     var html = '<div class="res-head"><div class="res-emoji">' + v.e + '</div><h2 class="res-title" id="sheetTitle">Daily #' + rec.day + ' done</h2>' +
       '<p class="res-sub">' + (rec.dist === 0 ? 'You hit ' + rec.target + ' in ' + fmtTime(rec.time) : 'You got ' + rec.best + ', ' + rec.dist + ' away from ' + rec.target) + '</p>' +
-      '<span class="res-points' + (rec.points ? '' : ' zero') + '">' + rec.points + ' / 10</span></div>' +
+      scoreMeter(points(rec.dist)) + '</div>' +
       methodHtml('Your working', rec.mine || [], 'You kept one of the starting numbers.', 0) +
       '<div class="sheet-actions"><button class="btn" data-act="close">Close</button><button class="btn primary" data-act="share">Share result</button></div>' +
       '<p class="next-daily" data-next></p>';
     G.mode = 'dailyview'; G.dailyRec = rec;
     openSheet(html);
+  }
+
+  function scoreMeter(pts) {
+    var pct = (pts / MAXPTS * 100).toFixed(1);
+    var tier = pts >= 3500 ? 'hi' : pts >= 1500 ? 'mid' : 'lo';
+    return '<div class="meter ' + tier + '"><div class="meter-num"><b data-count="' + pts + '">0</b><span> / ' + fmt(MAXPTS) + ' pts</span></div>' +
+      '<div class="meter-track"><div class="meter-fill" data-w="' + pct + '"></div></div></div>';
+  }
+  function countUp(el, from, to, ms, ticks) {
+    var t0 = performance.now(), lastStep = -1;
+    (function f(now) {
+      var k = Math.min(1, (now - t0) / ms), e = 1 - Math.pow(1 - k, 3);
+      el.textContent = fmt(Math.round(from + (to - from) * e));
+      var step = Math.floor(k * 12);
+      if (ticks && step !== lastStep && k < 1 && to > 0) { lastStep = step; tone(600 + e * 700, .025, 'triangle', .035); }
+      if (k < 1) requestAnimationFrame(f);
+    })(t0);
   }
 
   var nextTimer;
@@ -435,6 +456,8 @@
     clearInterval(nextTimer);
     var nd = document.querySelector('[data-next]');
     if (nd) { var upd = function () { nd.textContent = 'New Daily Target in ' + untilMidnight(); }; upd(); nextTimer = setInterval(upd, 1000); }
+    document.querySelectorAll('#sheetBody [data-count]').forEach(function (el) { countUp(el, 0, +el.dataset.count, 1100, true); });
+    document.querySelectorAll('#sheetBody .meter-fill').forEach(function (el) { requestAnimationFrame(function () { requestAnimationFrame(function () { el.style.width = el.dataset.w + '%'; }); }); });
     var first = $('#sheetBody .btn.primary, #sheetBody .btn.violet'); if (first) setTimeout(function () { first.focus({ preventScroll: true }); }, 400);
   }
   function closeSheet() { $('#sheetOverlay').hidden = true; clearInterval(nextTimer); }
@@ -455,9 +478,10 @@
 
   function share(rec) {
     if (!rec) return;
-    var bar = rec.dist === 0 ? '🟩🟩🟩🟩🟩' : rec.dist <= 5 ? '🟩🟩🟩🟨⬛' : rec.dist <= 10 ? '🟨🟨🟨⬛⬛' : '🟥⬛⬛⬛⬛';
+    var pts = points(rec.dist), filled = Math.round(pts / 1000);
+    var bar = ''; for (var i = 0; i < 5; i++) bar += i < filled ? (pts >= 3500 ? '🟩' : pts >= 1500 ? '🟨' : '🟥') : '⬛';
     var line = rec.dist === 0 ? 'Hit ' + rec.target + ' in ' + fmtTime(rec.time) + ' 🎯' : 'Got ' + rec.best + ' for ' + rec.target + ' (' + rec.dist + ' away)';
-    var text = 'Target Rush · Daily #' + rec.day + '\n' + line + '\n' + bar + '  ' + rec.points + '/10\n';
+    var text = 'Target Rush · Daily #' + rec.day + '\n' + line + '\n' + bar + '  ' + fmt(pts) + ' / ' + fmt(MAXPTS) + '\n';
     var url = location.origin + location.pathname;
     if (navigator.share) { navigator.share({ title: 'Target Rush', text: text, url: url }).catch(function () { }); }
     else if (navigator.clipboard) navigator.clipboard.writeText(text + url).then(function () { toast('Copied! Paste it anywhere'); }, function () { toast('Could not copy'); });
@@ -475,7 +499,7 @@
     $('#dailyTitle').textContent = 'Daily Target #' + day;
     card.classList.toggle('done', !!rec);
     if (rec) {
-      $('#dailySub').textContent = rec.dist === 0 ? '🎯 Hit ' + rec.target + ' in ' + fmtTime(rec.time) + ' · come back tomorrow' : 'You got ' + rec.best + ' for ' + rec.target + ' · ' + rec.points + '/10';
+      $('#dailySub').textContent = rec.dist === 0 ? '🎯 Hit ' + rec.target + ' in ' + fmtTime(rec.time) + ' · come back tomorrow' : 'You got ' + rec.best + ' for ' + rec.target + ' · ' + fmt(points(rec.dist)) + ' pts';
       $('#dailyGo').textContent = '✓ Done';
     } else {
       $('#dailySub').textContent = 'Same puzzle for everyone today · always solvable';
@@ -485,7 +509,7 @@
     var streak = dailyStreak();
     $('#homeStats').innerHTML = stats.rounds ?
       '<div><b>' + Math.round(stats.exact / stats.rounds * 100) + '%</b><span>Exact</span></div>' +
-      '<div><b>' + stats.bestGame + '</b><span>Best game</span></div>' +
+      '<div><b>' + fmt(stats.bestGame) + '</b><span>Best game</span></div>' +
       '<div><b>' + streak + '🔥</b><span>Daily streak</span></div>' : '';
     document.body.classList.toggle('muted', !settings.sound);
   }
@@ -501,10 +525,10 @@
     var r = stats.rounds || 0, pct = r ? Math.round(stats.exact / r * 100) : 0;
     var best = 0, run = 0; Object.keys(daily).map(Number).sort(function (a, b) { return a - b; }).forEach(function (d, i, arr) { run = (i && arr[i - 1] === d - 1) ? run + 1 : 1; if (run > best) best = run; });
     $('#statGrid').innerHTML =
-      '<div><b>' + stats.games + '</b><span>Games</span></div>' +
+      '<div><b>' + fmt(stats.scored ? Math.round(stats.points / stats.scored) : 0) + '</b><span>Avg round</span></div>' +
       '<div><b>' + r + '</b><span>Rounds</span></div>' +
       '<div><b>' + pct + '%</b><span>Exact</span></div>' +
-      '<div><b>' + stats.bestGame + '</b><span>Best game</span></div>' +
+      '<div><b>' + fmt(stats.bestGame) + '</b><span>Best game</span></div>' +
       '<div><b>' + dailyStreak() + '</b><span>Streak</span></div>' +
       '<div><b>' + best + '</b><span>Best streak</span></div>';
     var rows = [['Exact', stats.exact], ['Within 5', stats.within5], ['Within 10', stats.within10], ['Further', stats.miss]];

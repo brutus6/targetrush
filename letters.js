@@ -10,7 +10,35 @@
 
   var lstats = Object.assign({ games: 0, rounds: 0, points: 0, bestGame: 0, longest: '', nines: 0, maxed: 0 }, TR.store.get('lstats', {}));
   var ldaily = TR.store.get('ldaily', {});
-  function save() { TR.store.set('lstats', lstats); TR.store.set('ldaily', ldaily); }
+  var cstats = Object.assign({ games: 0, rounds: 0, solved: 0, points: 0, bestGame: 0, bestTime: 0 }, TR.store.get('cstats', {}));
+  var cdaily = TR.store.get('cdaily', {});
+  function save() { TR.store.set('lstats', lstats); TR.store.set('ldaily', ldaily); TR.store.set('cstats', cstats); TR.store.set('cdaily', cdaily); }
+
+  // ---------- conundrum words ----------
+  var conP = null;
+  function rot13(s) { return s.replace(/[a-z]/g, function (c) { return String.fromCharCode((c.charCodeAt(0) - 97 + 13) % 26 + 97); }); }
+  function loadCon() {
+    if (conP) return conP;
+    conP = Promise.all([loadDict(), fetch('conundrums.txt').then(function (r) { if (!r.ok) throw new Error('http'); return r.text(); })])
+      .then(function (res) { return res[1].split('\n').filter(function (l) { return l && l.charAt(0) !== '#'; }).map(rot13); })
+      .catch(function (e) { conP = null; throw e; });
+    return conP;
+  }
+  function scramble(word, rng) {
+    var best = null;
+    for (var t = 0; t < 60; t++) {
+      var a = TR.shuffle(word.split(''), rng), same = 0;
+      for (var i = 0; i < a.length; i++) if (a[i] === word.charAt(i)) same++;
+      var s = a.join('');
+      if (s !== word && !(dict && dict.set.has(s.toLowerCase())) && s.slice(0, 3) !== word.slice(0, 3)) { if (same === 0) return s; if (!best) best = s; }
+    }
+    return best || word.split('').reverse().join('');
+  }
+  function conPoints(solved, hints, elapsed, timer) {
+    if (!solved) return 0;
+    var speed = timer ? Math.max(0, 1 - elapsed / (timer * 1000)) : Math.exp(-elapsed / 45000);
+    return Math.max(250, Math.round((MAXPTS - 1000 * hints) * (0.5 + 0.5 * speed)));
+  }
 
   function pool(obj) { var a = []; Object.keys(obj).forEach(function (k) { for (var i = 0; i < obj[k]; i++) a.push(k); }); return a; }
   function isVowel(c) { return 'AEIOU'.indexOf(c) >= 0; }
@@ -57,7 +85,8 @@
 
   // ---------- state ----------
   var L = { mode: null, round: 0, score: 0, history: [], rack: [], word: [], best: '', phase: 'idle', timer: 30,
-    start: 0, deadline: 0, raf: 0, lastSec: -1, day: 0, vPool: [], cPool: [], sol: null, nextId: 1 };
+    start: 0, deadline: 0, raf: 0, lastSec: -1, day: 0, vPool: [], cPool: [], sol: null, nextId: 1,
+    con: false, answer: '', hints: 0, solved: false, used: {} };
   var CIRC = 2 * Math.PI * 100;
 
   function startQuick() {
@@ -102,13 +131,17 @@
 
   function prep() {
     cancelAnimationFrame(L.raf);
-    L.phase = 'pick'; L.rack = []; L.word = []; L.best = ''; L.sol = null;
+    L.phase = 'pick'; L.rack = []; L.word = []; L.best = ''; L.sol = null; L.hints = 0; L.solved = false;
+    L.con = L.mode === 'cquick' || L.mode === 'cdaily';
+    $('#letters').classList.toggle('con', L.con); $('#lHint').hidden = !L.con; $('#lHint').disabled = false;
+    $('#lLock').textContent = L.con ? 'Give up' : 'Lock in';
+    $('#lWrap .target-label').textContent = L.con ? 'SOLVE' : 'BEST';
     L.vPool = TR.shuffle(pool(VOWELS), Math.random); L.cPool = TR.shuffle(pool(CONS), Math.random);
     var scr = $('#letters'); scr.classList.add('picking'); scr.classList.remove('locked');
     setRing(1); $('#lWrap').className = 'target-wrap small stage-ok';
     $('#lClock').textContent = L.timer ? L.timer + 's' : 'Relaxed';
     $('#lBestLen').textContent = '–';
-    $('#lBest').innerHTML = 'Choose your nine letters';
+    $('#lBest').innerHTML = L.con ? 'Unscrambling…' : 'Choose your nine letters';
     $('#lScore').textContent = fmt(L.score);
     $('#lScoreChip').style.visibility = L.mode === 'daily' ? 'hidden' : '';
     render(); updatePicker();
@@ -162,7 +195,8 @@
     if (L.phase !== 'pick') return;
     L.phase = 'play';
     $('#letters').classList.remove('picking');
-    $('#lBest').innerHTML = 'Tap letters to spell a word';
+    $('#lBest').innerHTML = L.con ? 'Find the <b>nine-letter</b> word' : 'Tap letters to spell a word';
+    if (L.con) $('#lBestLen').textContent = '?';
     L.start = performance.now(); L.deadline = L.start + L.timer * 1000; L.lastSec = -1;
     sfx.land(); render();
     L.raf = requestAnimationFrame(tick);
@@ -208,6 +242,14 @@
     var w = current();
     render(added);
     if (L.phase !== 'play') return;
+    if (L.con) {
+      if (w.length === SLOTS) {
+        if (w === L.answer) { L.solved = true; L.best = w; $('#lBestLen').textContent = '✓'; endRound(); return; }
+        sfx.error(); var row = $('#lWord'); row.classList.remove('shake'); void row.offsetWidth; row.classList.add('shake');
+        TR.toast(isWord(w) ? 'Nice try, but that\'s not the one' : 'Not quite. Keep trying!');
+      } else if (added) sfx.tap();
+      return;
+    }
     if (isWord(w) && w.length > L.best.length) {
       L.best = w;
       $('#lBestLen').textContent = w.length;
@@ -248,6 +290,7 @@
     var elapsed = performance.now() - L.start;
     $('#letters').classList.add('locked');
     render();
+    if (L.con) { endCon(elapsed); return; }
     var letters = L.rack.map(function (t) { return t.ch; });
     var sol = L.sol || [], maxLen = sol.length ? sol[0].length : 0;
     var pts = points(L.best.length, maxLen);
@@ -339,6 +382,128 @@
     else TR.toast('Sharing not supported here');
   }
 
+  // ---------- conundrum ----------
+  function startConQuick() {
+    L.mode = 'cquick'; L.round = 0; L.score = 0; L.history = []; L.timer = TR.settings.timer; L.used = {};
+    TR.show('letters'); conRound();
+  }
+  function startConDaily() {
+    var day = TR.todayIndex();
+    if (cdaily[day]) { conDailyDone(cdaily[day]); return; }
+    L.mode = 'cdaily'; L.round = 1; L.score = 0; L.history = []; L.day = day; L.timer = TR.settings.timer;
+    TR.show('letters'); prep();
+    $('#lRound').textContent = 'Daily Conundrum #' + day;
+    $('#lPicker').hidden = true; $('#lReady').hidden = false;
+    $('#lReadyTitle').textContent = 'Daily Conundrum #' + day;
+    $('#lReadySub').textContent = 'Loading…'; $('#lReadyBtn').disabled = true;
+    loadCon().then(function (list) {
+      if (L.mode !== 'cdaily' || L.phase !== 'pick') return;
+      var rng = TR.mulberry32((day * 3266489917) ^ 0xc0d1e);
+      var word = list[Math.floor(rng() * list.length)].toUpperCase();
+      $('#lReadySub').textContent = 'One nine-letter word · ' + (L.timer ? L.timer + ' seconds' : 'no clock') + ' · one go only';
+      $('#lReadyBtn').disabled = false;
+      $('#lReadyBtn').onclick = function () { $('#lReady').hidden = true; dealCon(word, scramble(word, rng)); };
+    }, function () { $('#lReadySub').textContent = "Couldn't load the puzzle. Check your connection and try again."; });
+  }
+  function conRound() {
+    L.round++; prep();
+    $('#lRound').textContent = 'Conundrum ' + L.round + ' / ' + ROUNDS;
+    $('#lPicker').hidden = true; $('#lReady').hidden = true;
+    loadCon().then(function (list) {
+      if (L.mode !== 'cquick' || L.phase !== 'pick') return;
+      var word;
+      do { word = list[Math.floor(Math.random() * list.length)]; } while (L.used[word]);
+      L.used[word] = 1; word = word.toUpperCase();
+      dealCon(word, scramble(word, Math.random));
+    }, function () { TR.toast("Couldn't load the puzzle. Check your connection."); });
+  }
+  function dealCon(word, mixed) {
+    L.answer = word; L.sol = [word.toLowerCase()];
+    var i = 0;
+    (function next() {
+      if (L.phase !== 'pick') return;
+      addLetter(mixed.charAt(i++));
+      if (i < SLOTS) setTimeout(next, 90);
+    })();
+  }
+  function hint() {
+    if (L.phase !== 'play' || !L.con) return;
+    if (L.hints >= 4) { TR.toast('No more hints. You can do this!'); return; }
+    L.hints++;
+    // rebuild the word as the first L.hints letters of the answer
+    var ids = [], taken = {};
+    for (var i = 0; i < L.hints; i++) {
+      var t = L.rack.find(function (x) { return x.ch === L.answer.charAt(i) && !taken[x.id]; });
+      taken[t.id] = 1; ids.push(t.id);
+    }
+    L.word = ids;
+    $('#lHint').disabled = L.hints >= 4;
+    $('#lBest').innerHTML = 'Hints used: <b>' + L.hints + '</b><span class="off mid">−' + fmt(1000 * L.hints) + ' max</span>';
+    TR.tone(880, .12, 'sine', .1); TR.tone(1320, .15, 'sine', .08, .08);
+    render(true);
+  }
+  function endCon(elapsed) {
+    var pts = conPoints(L.solved, L.hints, elapsed, L.timer);
+    var rec = { answer: L.answer, solved: L.solved, hints: L.hints, time: elapsed, points: pts, scramble: L.rack.map(function (t) { return t.ch; }).join('') };
+    L.history.push(rec); L.score += pts;
+    cstats.rounds++; cstats.points += pts;
+    if (L.solved) { cstats.solved++; if (!cstats.bestTime || elapsed < cstats.bestTime) cstats.bestTime = elapsed; sfx.win(); TR.confetti(); } else sfx.miss();
+    if (L.mode === 'cquick') $('#lScore').textContent = fmt(L.score);
+    if (L.mode === 'cdaily') { rec.day = L.day; cdaily[L.day] = rec; cstats.games++; }
+    var gameOver = L.mode === 'cdaily' || L.round >= ROUNDS;
+    L.newBest = false;
+    if (L.mode === 'cquick' && gameOver) { cstats.games++; if (L.score > cstats.bestGame) { L.newBest = true; cstats.bestGame = L.score; } }
+    save();
+    if (!L.solved) { L.word = []; render(); }
+    setTimeout(function () { conSheet(rec, gameOver); }, L.solved ? 900 : 500);
+  }
+  function conHead(rec) {
+    var t = rec.solved ? { e: '🧩', t: 'Solved in ' + TR.fmtTime(rec.time) + '!' } : { e: '🔐', t: 'The answer was…' };
+    return '<div class="res-head"><div class="res-emoji">' + t.e + '</div><h2 class="res-title" id="sheetTitle">' + t.t + '</h2>' +
+      wordTiles(rec.answer, 'big') +
+      '<p class="res-sub">' + (rec.solved ? (rec.hints ? rec.hints + ' hint' + (rec.hints > 1 ? 's' : '') + ' used' : 'No hints. Brilliant!') : 'Scrambled as ' + rec.scramble) + '</p>' +
+      TR.scoreMeter(rec.points) + '</div>';
+  }
+  function conSheet(rec, gameOver) {
+    var html = conHead(rec) + '<div class="sheet-actions">';
+    if (L.mode === 'cdaily') html += '<button class="btn" data-act="L-home">Home</button><button class="btn primary" data-act="L-cshare">Share result</button>';
+    else if (!gameOver) html += '<button class="btn" data-act="L-home">Quit</button><button class="btn primary" data-act="L-cnext">Next conundrum →</button>';
+    else html += '<button class="btn violet" data-act="L-cfinal" style="grid-column:1/-1">See final score</button>';
+    html += '</div>' + (L.mode === 'cdaily' ? '<p class="next-daily" data-next></p>' : '');
+    TR.openSheet(html);
+  }
+  function conFinal() {
+    var solved = L.history.filter(function (h) { return h.solved; }).length;
+    var rows = L.history.map(function (h, i) {
+      return '<div><span>' + (i + 1) + ' · <b>' + h.answer + '</b> ' + (h.solved ? '✓ ' + TR.fmtTime(h.time) : '✗') + '</span><span class="pts' + (h.points ? '' : ' zero') + '">+' + fmt(h.points) + '</span></div>';
+    }).join('');
+    var line = solved === 5 ? 'Clean sweep!' : solved >= 4 ? 'Puzzle master.' : solved >= 2 ? 'Nicely done.' : 'Brain-twisters, those. Go again?';
+    var html = '<div class="res-head"><div class="res-emoji">🏁</div><h2 class="res-title" id="sheetTitle">' + line + '</h2>' +
+      '<div class="big-score" data-count="' + L.score + '">0</div><div class="big-max">out of ' + fmt(ROUNDS * MAXPTS) + '</div>' +
+      '<p class="res-sub">' + solved + ' of ' + ROUNDS + ' solved · best run ' + fmt(cstats.bestGame) + '</p>' + (L.newBest ? '<span class="new-best">NEW PERSONAL BEST</span>' : '') + '</div>' +
+      '<div class="summary">' + rows + '</div>' +
+      '<div class="sheet-actions"><button class="btn" data-act="L-home">Home</button><button class="btn primary" data-act="L-cagain">Play again</button></div>';
+    if (L.newBest) TR.confetti();
+    TR.openSheet(html);
+  }
+  function conDailyDone(rec) {
+    L.viewCon = rec;
+    TR.openSheet(conHead(rec).replace('id="sheetTitle">', 'id="sheetTitle">Daily #' + rec.day + ' · ') +
+      '<div class="sheet-actions"><button class="btn" data-act="L-close">Close</button><button class="btn primary" data-act="L-cshare">Share result</button></div><p class="next-daily" data-next></p>');
+  }
+  function conShare() {
+    var rec = L.mode === 'cdaily' ? cdaily[L.day] : L.viewCon;
+    if (!rec) return;
+    var line = rec.solved ? '🧩 Solved in ' + TR.fmtTime(rec.time) + (rec.hints ? ' (' + rec.hints + ' hint' + (rec.hints > 1 ? 's' : '') + ')' : ' · no hints') : '🔐 Stumped me';
+    var filled = Math.round(rec.points / 1000), bar = '';
+    for (var i = 0; i < 5; i++) bar += i < filled ? '🟩' : '⬛';
+    var text = 'Target Rush · Daily Conundrum #' + rec.day + '\n' + line + '\n' + bar + '  ' + fmt(rec.points) + ' / ' + fmt(MAXPTS) + '\n';
+    var url = location.origin + location.pathname;
+    if (navigator.share) navigator.share({ title: 'Target Rush', text: text, url: url }).catch(function () { });
+    else if (navigator.clipboard) navigator.clipboard.writeText(text + url).then(function () { TR.toast('Copied! Paste it anywhere'); }, function () { TR.toast('Could not copy'); });
+    else TR.toast('Sharing not supported here');
+  }
+
   function stop() { cancelAnimationFrame(L.raf); L.phase = 'idle'; L.mode = null; L.auto = false; }
 
   // ---------- home & stats ----------
@@ -350,6 +515,12 @@
     $('#lDailySub').textContent = rec ? (rec.word ? rec.len + '-letter word (best ' + rec.maxLen + ') · ' + fmt(rec.points) + ' pts' : 'No word today · come back tomorrow')
       : 'Same nine letters for everyone · a 7+ letter word is always possible';
     $('#lDailyGo').textContent = rec ? '✓ Done' : 'Play';
+    var cr = cdaily[day];
+    $('#cDailyTitle').textContent = 'Daily Conundrum #' + day;
+    $('#cDailyCard').classList.toggle('done', !!cr);
+    $('#cDailySub').textContent = cr ? (cr.solved ? 'Solved in ' + TR.fmtTime(cr.time) + (cr.hints ? ' with ' + cr.hints + ' hint' + (cr.hints > 1 ? 's' : '') : '') + ' · ' + fmt(cr.points) + ' pts' : 'Not solved today · come back tomorrow')
+      : 'One scrambled nine-letter word for everyone';
+    $('#cDailyGo').textContent = cr ? '✓ Done' : 'Play';
   }
   function homeStats() {
     if (!lstats.rounds) return '';
@@ -358,7 +529,7 @@
       '<div><b>' + lStreak() + '🔥</b><span>Daily streak</span></div>';
   }
   function statsHtml() {
-    if (!lstats.rounds) return '';
+    if (!lstats.rounds) return conStatsHtml();
     return '<h3 class="stats-sub">Letters</h3><div class="stat-grid">' +
       '<div><b>' + lstats.rounds + '</b><span>Rounds</span></div>' +
       '<div><b>' + fmt(Math.round(lstats.points / lstats.rounds)) + '</b><span>Avg round</span></div>' +
@@ -366,8 +537,19 @@
       '<div><b>' + Math.round(lstats.maxed / lstats.rounds * 100) + '%</b><span>Perfect</span></div>' +
       '<div><b>' + lstats.nines + '</b><span>9-letter</span></div>' +
       '<div><b>' + lStreak() + '</b><span>Streak</span></div></div>' +
-      (lstats.longest ? '<p class="longest">Longest word: <b>' + lstats.longest + '</b></p>' : '');
+      (lstats.longest ? '<p class="longest">Longest word: <b>' + lstats.longest + '</b></p>' : '') + conStatsHtml();
   }
+  function conStatsHtml() {
+    if (!cstats.rounds) return '';
+    return '<h3 class="stats-sub">Conundrum</h3><div class="stat-grid">' +
+      '<div><b>' + cstats.rounds + '</b><span>Played</span></div>' +
+      '<div><b>' + Math.round(cstats.solved / cstats.rounds * 100) + '%</b><span>Solved</span></div>' +
+      '<div><b>' + (cstats.bestTime ? TR.fmtTime(cstats.bestTime) : '–') + '</b><span>Fastest</span></div>' +
+      '<div><b>' + fmt(Math.round(cstats.points / cstats.rounds)) + '</b><span>Avg round</span></div>' +
+      '<div><b>' + fmt(cstats.bestGame) + '</b><span>Best run</span></div>' +
+      '<div><b>' + cStreak() + '</b><span>Streak</span></div></div>';
+  }
+  function cStreak() { var d = TR.todayIndex(), n = 0; if (!cdaily[d]) d--; while (cdaily[d]) { n++; d--; } return n; }
 
   function action(a) {
     if (a === 'next') { TR.closeSheet(); nextRound(); }
@@ -376,6 +558,10 @@
     else if (a === 'home') { TR.closeSheet(); TR.goHome(); }
     else if (a === 'close') { TR.closeSheet(); }
     else if (a === 'share') share();
+    else if (a === 'cnext') { TR.closeSheet(); conRound(); }
+    else if (a === 'cfinal') conFinal();
+    else if (a === 'cagain') { TR.closeSheet(); startConQuick(); }
+    else if (a === 'cshare') conShare();
   }
 
   function key(e) {
@@ -385,7 +571,8 @@
       return;
     }
     if (L.phase !== 'play') return;
-    if (/^[a-zA-Z]$/.test(k)) typeLetter(k.toUpperCase());
+    if (k === '?' && L.con) hint();
+    else if (/^[a-zA-Z]$/.test(k)) typeLetter(k.toUpperCase());
     else if (k === 'Backspace') { e.preventDefault(); backspace(); }
     else if (k === 'Escape' || k === ' ') { e.preventDefault(); clearWord(); }
     else if (k === 'Enter') { e.preventDefault(); endRound(); }
@@ -402,6 +589,9 @@
   $('#lShuffle').addEventListener('click', shuffleRack);
   $('#lClear').addEventListener('click', clearWord);
   $('#lLock').addEventListener('click', endRound);
+  $('#lHint').addEventListener('click', hint);
+  $('#cDailyCard').addEventListener('click', startConDaily);
+  $('#cQuickCard').addEventListener('click', startConQuick);
   $('#lQuit').addEventListener('click', function () {
     if (L.phase === 'play' && !confirm('Leave this game?')) return;
     TR.goHome();
@@ -411,6 +601,7 @@
     action: action, key: key, stop: stop, renderHome: renderHome, homeStats: homeStats, statsHtml: statsHtml,
     active: function () { return $('#letters').classList.contains('active') && $('#sheetOverlay').hidden; },
     playing: function () { return L.phase === 'play'; },
+    _con: function () { return L; },
     _solve: function (letters) { return loadDict().then(function () { return solveLetters(letters); }); }
   };
   TR.renderHome();

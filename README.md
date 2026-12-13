@@ -4,6 +4,7 @@ Two fast brain games with the same look:
 
 - **Numbers:** six number tiles, a three-digit target, 30 seconds. Combine with + − × ÷ (whole, positive answers only).
 - **Letters (Word Rush):** pick vowels and consonants to get nine letters, then find the longest word.
+- **Conundrum:** unscramble one nine-letter word (daily puzzle or a run of five). Faster solves score more; hints cost 1,000 each.
 
 **Play:** https://brutus6.github.io/Countdown/
 

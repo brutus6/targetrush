@@ -17,7 +17,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Sora:wght@400;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css?v=8e839d96">
+  <link rel="stylesheet" href="styles.css?v=432e6e47">
 </head>
 <body>
   <!-- logo sprite -->
@@ -122,6 +122,24 @@
         <span class="mode-text">
           <span class="mode-title">Word Rush</span>
           <span class="mode-sub">5 rounds · pick vowels &amp; consonants · up to 25,000 points</span>
+        </span>
+        <span class="mode-go">Play</span>
+      </button>
+
+      <h3 class="cards-sub">Conundrum</h3>
+      <button class="mode-card daily" id="cDailyCard">
+        <span class="mode-icon con-ico">?</span>
+        <span class="mode-text">
+          <span class="mode-title" id="cDailyTitle">Daily Conundrum</span>
+          <span class="mode-sub" id="cDailySub">One scrambled nine-letter word for everyone</span>
+        </span>
+        <span class="mode-go" id="cDailyGo">Play</span>
+      </button>
+      <button class="mode-card" id="cQuickCard">
+        <span class="mode-icon bolt con-ico">⇄</span>
+        <span class="mode-text">
+          <span class="mode-title">Conundrum Run</span>
+          <span class="mode-sub">5 scrambled words · faster solves score more</span>
         </span>
         <span class="mode-go">Play</span>
       </button>
@@ -238,6 +256,7 @@
 
       <div class="controls" id="lControls">
         <button class="btn" id="lShuffle"><svg viewBox="0 0 24 24"><path d="M3 7h3.5c2 0 3.2 1 4.3 2.6l2.4 4.8c1.1 1.6 2.3 2.6 4.3 2.6H21M17.5 14l3.5 3-3.5 3M3 17h3.5c1.3 0 2.3-.4 3.1-1.2M17.5 4l3.5 3-3.5 3M21 7h-3.5c-1.3 0-2.3.4-3.1 1.2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>Shuffle</button>
+        <button class="btn" id="lHint" hidden><svg viewBox="0 0 24 24"><path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2V16h5v-.1c0-.8.4-1.5 1-2A6 6 0 0 0 12 3z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>Hint</button>
         <button class="btn" id="lClear"><svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>Clear</button>
         <button class="btn primary" id="lLock">Lock in</button>
       </div>
@@ -270,7 +289,11 @@
         <li><span class="how-n">B</span><div><b>Find the longest word.</b> Tap letters (or type them) to spell a word. It glows green when it's a real word, and your longest one counts.</div></li>
         <li><span class="how-n">C</span><div><b>Scoring.</b> Match the longest word possible for the full <b>5,000</b>. Shorter words score less, sliding smoothly (e.g. 7 letters when 8 was possible ≈ 3,830).</div></li>
       </ol>
-      <p class="kbd-tip"><b>Keyboard:</b> <kbd>1</kbd>–<kbd>6</kbd> pick tiles · <kbd>+</kbd> <kbd>-</kbd> <kbd>*</kbd> <kbd>/</kbd> operators · <kbd>⌫</kbd> undo · <kbd>Enter</kbd> lock in. Letters: type the letters, <kbd>V</kbd>/<kbd>C</kbd> to pick, <kbd>Esc</kbd> clears</p>
+      <h3 class="help-sub">Conundrum</h3>
+      <ol class="how">
+        <li><span class="how-n">?</span><div><b>Unscramble one nine-letter word.</b> There's exactly one answer. Solve it fast for up to <b>5,000</b> points; the score slides down as the clock runs. Each <b>hint</b> places the next correct letter but knocks 1,000 off.</div></li>
+      </ol>
+      <p class="kbd-tip"><b>Keyboard:</b> <kbd>1</kbd>–<kbd>6</kbd> pick tiles · <kbd>+</kbd> <kbd>-</kbd> <kbd>*</kbd> <kbd>/</kbd> operators · <kbd>⌫</kbd> undo · <kbd>Enter</kbd> lock in. Letters: type the letters, <kbd>V</kbd>/<kbd>C</kbd> to pick, <kbd>Esc</kbd> clears, <kbd>?</kbd> hint in a conundrum</p>
       <button class="btn primary wide" data-close>Got it</button>
     </div>
   </div>
@@ -289,8 +312,8 @@
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
   <canvas id="confetti" aria-hidden="true"></canvas>
 
-  <script src="solver.js?v=8e839d96"></script>
-  <script src="app.js?v=8e839d96"></script>
-  <script src="letters.js?v=8e839d96"></script>
+  <script src="solver.js?v=432e6e47"></script>
+  <script src="app.js?v=432e6e47"></script>
+  <script src="letters.js?v=432e6e47"></script>
 </body>
 </html>

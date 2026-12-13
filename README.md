@@ -7,7 +7,7 @@ Two fast brain games with the same look:
 - **Friends (live multiplayer):** host a room with a 5-character code, pick Numbers / Letters / Mix, rounds and clock. Players take turns picking; closest answer wins each round, with live lock-in alerts and standings.
 - **Conundrum:** unscramble one nine-letter word (daily puzzle or a run of five). Faster solves score more; hints cost 1,000 each.
 
-**Play:** https://brutus6.github.io/Countdown/
+**Play:** https://brutus6.github.io/targetrush/
 
 - **Daily Target**: the same puzzle for everyone each day, always solvable, with a shareable result.
 - **Quick Game**: 5 rounds; pick how many big numbers (25/50/75/100) you want.
